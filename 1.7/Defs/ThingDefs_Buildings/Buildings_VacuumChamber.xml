@@ -59,6 +59,8 @@
     <placeWorkers>
       <li>VacuumChamber.PlaceWorker_VacuumChamber</li>
     </placeWorkers>
+    <drawPlaceWorkersWhileSelected>true</drawPlaceWorkersWhileSelected>
+    <drawPlaceWorkersWhileInstallBlueprintSelected>true</drawPlaceWorkersWhileInstallBlueprintSelected>
     <comps>
       <li Class="CompProperties_Power">
         <compClass>CompPowerTrader</compClass>

@@ -1,13 +1,23 @@
+using UnityEngine;
 using Verse;
 
 namespace VacuumChamber
 {
   /// <summary>
-  /// Validates placement of a Vacuum Chamber: rejects water tiles and unsealed/outdoor locations,
+  /// Validates placement of a Vacuum Chamber and renders the target sealed room outline
+  /// both during placement and while selected: rejects water tiles and unsealed/outdoor locations,
   /// while permitting any roofed indoor tile regardless of foundation, flooring, fertility, or plantability.
   /// </summary>
   public class PlaceWorker_VacuumChamber : PlaceWorker
   {
+    /// <summary>
+    /// Spacer-cyan highlight color used to outline the sealed indoor room targeted by the chamber.
+    /// </summary>
+    private static readonly Color TargetRoomEdgeColor = new Color(0.25f, 0.85f, 1.0f, 0.75f);
+
+    [ThreadStatic]
+    private static List<IntVec3>? drawCellBuffer;
+
     /// <inheritdoc />
     public override AcceptanceReport AllowsPlacing(
       BuildableDef checkingDef,
@@ -34,6 +44,58 @@ namespace VacuumChamber
       }
 
       return AcceptanceReport.WasAccepted;
+    }
+
+    /// <summary>
+    /// Highlights the perimeter of the sealed indoor room (region) that will be
+    /// pressurized or depressurized when placing or selecting a Vacuum Chamber.
+    /// </summary>
+    public override void DrawGhost(
+      ThingDef def,
+      IntVec3 center,
+      Rot4 rot,
+      Color ghostCol,
+      Thing? thing = null)
+    {
+      Map? map = ResolveDrawMap(thing);
+      if (map == null || !center.InBounds(map))
+      {
+        return;
+      }
+
+      if (!RoomSealUtility.IsCellSealedIndoors(center, map, out Room? room) || room == null)
+      {
+        return;
+      }
+
+      List<IntVec3> buffer = drawCellBuffer ??= new List<IntVec3>();
+      buffer.Clear();
+      try
+      {
+        foreach (IntVec3 cell in room.Cells)
+        {
+          buffer.Add(cell);
+        }
+
+        if (buffer.Count > 0)
+        {
+          GenDraw.DrawFieldEdges(buffer, TargetRoomEdgeColor);
+        }
+      }
+      finally
+      {
+        buffer.Clear();
+      }
+    }
+
+    private static Map? ResolveDrawMap(Thing? thing)
+    {
+      if (thing != null && thing.Spawned)
+      {
+        return thing.Map;
+      }
+
+      return Find.CurrentMap;
     }
   }
 }
