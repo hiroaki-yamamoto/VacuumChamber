@@ -27,6 +27,7 @@ controlled partial or full vacuum on both orbital and planetary maps.
   - Japanese
   - Traditional Chinese
 - Required definition files for a RimWorld mod (such as About.xml and LoadFolders.xml)
+- Mod documentation (README.md)
 
 # Non-Functional Requirements
 
@@ -56,6 +57,8 @@ controlled partial or full vacuum on both orbital and planetary maps.
 - As long as the placement location is indoors and not on water, the object can
   be placed regardless of factors such as foundation presence, flooring,
   fertility, or plantability.
+- While placing the object, selecting an install blueprint, or selecting a
+  placed object, highlight the perimeter of the targeted sealed indoor room (region).
 - Vacuum level adjustments are made via the object's command button.
   - Clicking this command button opens a dialog (featuring a target vacuum level
     text input flanked by `-` and `+` buttons) for the user to adjust.
