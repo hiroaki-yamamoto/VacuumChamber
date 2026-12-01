@@ -10,6 +10,10 @@ vacuum concept introduced in the Odyssey DLC, adding an object that
 depressurizes (or pressurizes) a specific enclosed room (region) to maintain a
 controlled partial or full vacuum on both orbital and planetary maps.
 
+Additional placement variants built on these core requirements are defined in
+[requirements_wall_mounted.md](./requirements_wall_mounted.md) and
+[requirements_floor_mounted.md](./requirements_floor_mounted.md).
+
 # Required Resources
 
 - Texture assets for the object
@@ -45,7 +49,7 @@ controlled partial or full vacuum on both orbital and planetary maps.
 - The object consumes electricity.
   - Power consumption is 250W per pumping speed level.
   - When unpowered, the object's appearance changes to the unpowered state.
-- The object cannot be placed outdoors.
+- The object cannot be placed outdoors or inside a doorway cell.
   - If the room becomes outdoors or unsealed after indoor placement (e.g., due
     to a room wall or roof being destroyed), the object stops operating and
     changes its appearance to the inoperable state.
@@ -54,9 +58,9 @@ controlled partial or full vacuum on both orbital and planetary maps.
   appearance back to the operational state.
 - If the unpowered state overlaps with the operational/inoperable state, the
   unpowered appearance takes priority.
-- As long as the placement location is indoors and not on water, the object can
-  be placed regardless of factors such as foundation presence, flooring,
-  fertility, or plantability.
+- As long as the placement location is inside a roofed, enclosed indoor room
+  (excluding doorways) and not on water, the object can be placed regardless of
+  factors such as foundation presence, flooring, fertility, or plantability.
 - While placing the object, selecting an install blueprint, or selecting a
   placed object, highlight the perimeter of the targeted sealed indoor room (region).
 - Vacuum level adjustments are made via the object's command button.

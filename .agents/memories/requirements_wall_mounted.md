@@ -18,12 +18,12 @@ This document defines the requirements for adding a **wall-mounted (`VC_WallVacu
   - Adjust vacuum level
   - Adjust chamber pumping speed level
 - Object definition additions (`1.7/Defs/ThingDefs_Buildings/Buildings_VacuumChamber.xml`)
-- Runtime code updates to support the wall-mounted variant (including `DefOf` registration, map-wide state refresh on room/roof changes, and wall draw-offset propagation across state graphics)
+- Runtime code updates to support the wall-mounted variant (including room-indexed chamber state refresh on room/roof changes without `DefOf` registration or full-map scans, doorway exclusion, and wall draw-offset propagation across state graphics)
 - Language file updates (`DefInjected/ThingDef/Buildings_VacuumChamber.xml` and any variant-specific keys if needed):
   - English
   - Japanese
   - Traditional Chinese
-- Mod documentation updates (such as `README.md`, once implemented)
+- Mod documentation updates (such as `README.md` and `About/About.xml`)
 
 # Non-Functional Requirements
 

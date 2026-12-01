@@ -10,7 +10,7 @@ tags: rimworld, odyssey, specification, vacuum-chamber, iso-3529
 
 ## 1. Overview & Mod Identity
 
-**Vacuum Chamber** is a RimWorld (`1.7`) mod built on the vacuum mechanics introduced in the **Odyssey** DLC. It adds a researchable, Spacer-tier, stuff-selectable `1x1` rotatable building that evacuates or pressurizes an enclosed indoor room (region) to maintain a controlled partial or full vacuum using ISO 3529 vacuum technology formulas.
+**Vacuum Chamber** is a RimWorld (`1.7`) mod built on the vacuum mechanics introduced in the **Odyssey** DLC. It adds a researchable, Spacer-tier, stuff-selectable `1x1` rotatable building (`VC_VacuumChamber`)—along with wall-mounted (`VC_WallVacuumChamber`, see [spec_wall_mounted.md](./spec_wall_mounted.md)) and floor-mounted embedded (`VC_FloorVacuumChamber`, see [spec_floor_mounted.md](./spec_floor_mounted.md)) variants—that evacuates or pressurizes an enclosed indoor room (region) to maintain a controlled partial or full vacuum using ISO 3529 vacuum technology formulas.
 
 | Attribute | Value |
 | :--- | :--- |
@@ -86,20 +86,22 @@ VacuumChamber/ (Mod Root)
 ├── VacuumChamber/ (C# Solution Source)
 │   ├── VacuumChamber.csproj
 │   ├── Building_VacuumChamber.cs
+│   ├── ChamberRoomIndex.cs
 │   ├── ChamberState.cs
 │   ├── ChamberTextures.cs
 │   ├── CompProperties_VacuumChamber.cs
 │   ├── CompVacuumChamber.cs
 │   ├── Dialog_ChamberValue.cs
+│   ├── MapChamberRegistry.cs
 │   ├── MapComponent_VacuumTracker.cs
 │   ├── PlaceWorker_VacuumChamber.cs
 │   ├── RoomSealUtility.cs
-│   ├── VacuumChamberDefOf.cs
 │   ├── VacuumChamberMod.cs
 │   ├── VacuumPatches.cs
 │   └── VacuumPhysics.cs
 └── VacuumChamber.Tests/
     ├── VacuumChamber.Tests.csproj
+    ├── ChamberRoomIndexTests.cs
     └── VacuumPhysicsTests.cs
 ```
 
@@ -258,7 +260,7 @@ To satisfy indoor placement on any non-water tile regardless of foundation prese
 2. **Indoors (Sealed Room)**:
    - Delegate to `RoomSealUtility.IsCellSealedIndoors(loc, map, out _)`.
    - Require `map.roofGrid.Roofed(loc)` and `RoomSealUtility.IsRoomSealedIndoors(room)`:
-     `room != null && !room.Dereferenced && !room.PsychologicallyOutdoors && !room.TouchesMapEdge && room.OpenRoofCount == 0`.
+     `room != null && !room.Dereferenced && !room.IsDoorway && !room.PsychologicallyOutdoors && !room.TouchesMapEdge && room.OpenRoofCount == 0`.
    - Reject with `VC_MustPlaceIndoors` if any condition fails.
 3. **Ignored Terrain Factors**:
    - Foundation presence, flooring, soil fertility, and plantability are never checked and never block placement.
@@ -267,11 +269,11 @@ To satisfy indoor placement on any non-water tile regardless of foundation prese
 
 - `DrawGhost(ThingDef def, IntVec3 center, Rot4 rot, Color ghostCol, Thing? thing = null)` outlines the perimeter of the targeted sealed indoor room during placement, install blueprint selection (`drawPlaceWorkersWhileInstallBlueprintSelected`), and building selection (`drawPlaceWorkersWhileSelected`).
 - Resolves the map via `thing.Map` when `thing != null && thing.Spawned`, or `Find.CurrentMap` otherwise (`ResolveDrawMap`).
-- When `RoomSealUtility.IsCellSealedIndoors(center, map, out Room? room)` succeeds, populates a `[ThreadStatic]` `List<IntVec3>` buffer (`drawCellBuffer`, cleared in `finally`) and invokes `GenDraw.DrawFieldEdges(buffer, TargetRoomEdgeColor)` with Spacer-cyan `TargetRoomEdgeColor = new Color(0.25f, 0.85f, 1.0f, 0.75f)`.
+- When `RoomSealUtility.IsCellSealedIndoors(center, map, out Room? room)` succeeds, detaches the `[ThreadStatic]` `List<IntVec3>` buffer (`drawCellBuffer`, pre-sized to `room.CellCount` for reentrancy safety, cleared in `finally`, and retained only while `Capacity <= 1024`) and invokes `GenDraw.DrawFieldEdges(buffer, TargetRoomEdgeColor)` with Spacer-cyan `TargetRoomEdgeColor = new Color(0.25f, 0.85f, 1.0f, 0.75f)`.
 
 ### 4.2 Operating State Machine & Visual Priority
 
-At spawn, on `CompTickRare()`, on power/flick/breakdown signals (`CompPowerTrader.PowerTurnedOnSignal`, `CompPowerTrader.PowerTurnedOffSignal`, `CompFlickable.FlickedOnSignal`, `CompFlickable.FlickedOffSignal`, `CompBreakdownable.BreakdownSignal`), and when room geometry/roof changes (`Room.Notify_RoofChanged`, `Room.Notify_RoomShapeChanged`), each chamber evaluates its `ChamberState` via `VacuumPhysics.EvaluateState`:
+At spawn, on `CompTickRare()`, on power/flick/breakdown signals (`CompPowerTrader.PowerTurnedOnSignal`, `CompPowerTrader.PowerTurnedOffSignal`, `CompFlickable.FlickedOnSignal`, `CompFlickable.FlickedOffSignal`, `CompBreakdownable.BreakdownSignal`), and when room geometry/roof changes (`Room.Notify_RoofChanged`, `Room.Notify_RoomShapeChanged` via `MapChamberRegistry`), each chamber evaluates its `ChamberState` via `VacuumPhysics.EvaluateState`:
 
 ```mermaid
 stateDiagram-v2
@@ -292,30 +294,32 @@ stateDiagram-v2
 | Priority | State | Condition | Depressurizes / Pressurizes? | Graphic |
 | :---: | :--- | :--- | :---: | :--- |
 | **1 (Highest)** | `Unpowered` | `powerComp == null \|\| !powerComp.PowerOn` | No | `Unpowered` |
-| **2** | `Inoperable` | `PowerOn` and cell/room is not sealed indoors (`!map.roofGrid.Roofed(Position) \|\| room == null \|\| room.Dereferenced \|\| room.PsychologicallyOutdoors \|\| room.TouchesMapEdge \|\| room.OpenRoofCount > 0`) | No | `Inoperable` |
+| **2** | `Inoperable` | `PowerOn` and cell/room is not sealed indoors (`!map.roofGrid.Roofed(Position) \|\| room == null \|\| room.Dereferenced \|\| room.IsDoorway \|\| room.PsychologicallyOutdoors \|\| room.TouchesMapEdge \|\| room.OpenRoofCount > 0`) | No | `Inoperable` |
 | **3** | `Operational` | `PowerOn` and cell is roofed inside a sealed indoor room | Yes | `Operational` |
 
 - **Overlap Priority Rule**: Whenever `Unpowered` overlaps with `Inoperable` (e.g., room wall breached while unpowered), **`Unpowered` takes priority**.
 - **Automatic Recovery**: When walls or roofs are rebuilt and the room becomes sealed indoors again while powered, the chamber automatically transitions back to `Operational` and resumes vacuum regulation.
-- **Mesh Refresh & Color Caching**: Only when `CurrentState` changes (or `forceDirtyMesh == true`), `CompVacuumChamber.RefreshStateCore` calls `parent.DirtyMapMesh(parent.Map)` so the cached `Graphic_Multi` re-renders in $O(1)$ without per-frame polling. `Building_VacuumChamber.GetOrCreateStateGraphics` caches an immutable `StateGraphicSet` snapshot for `(DrawColor, DrawColorTwo)` using a lock-free `Volatile.Read` fast path and `lock (graphicSync)` + `Volatile.Write` when colors change, while `ChamberComp` is lazily cached via `Volatile.Read` and `Interlocked.CompareExchange`.
+- **Mesh Refresh, Room Indexing & Color Caching**: `CompVacuumChamber.RefreshStateCore` resolves the chamber's true containing room via `RoomSealUtility.EvaluateCellRoom(parent.Position, map, out Room? actualRoom)` (even when unroofed/outdoors, or `null` when enclosed inside a wall) and updates `MapChamberRegistry.RegisterOrUpdate(map, this, actualRoom)` so roof/shape events wake affected chambers. It swaps `currentState` atomically via `Interlocked.Exchange` and only when `CurrentState` changes (or `forceDirtyMesh == true`) calls `parent.DirtyMapMesh(map)` so the cached `Graphic_Multi` re-renders in $O(1)$ without per-frame polling. `Building_VacuumChamber.GetOrCreateStateGraphics` supplies `def.graphicData` (shader, `drawSize`, directional offsets) to `GraphicDatabase.Get<Graphic_Multi>` and caches an immutable `StateGraphicSet` snapshot for `(DrawColor, DrawColorTwo)` using a lock-free `Volatile.Read` fast path and `lock (graphicSync)` + `Volatile.Write` when colors change, while `ChamberComp` is lazily cached via `Volatile.Read` and `Interlocked.CompareExchange`.
 
 ### 4.3 Power Consumption
 
 - Power draw scales linearly with `pumpingSpeedLevel` ($L_{\text{speed}} \in [1, 50]$):
   $$P_{\text{draw}} = 250 \times L_{\text{speed}}\text{ [W]}$$
 - Range: `250 W` (Level `1`) to `12,500 W` (Level `50`).
-- Applied via `CompPowerTrader.PowerOutput = -VacuumPhysics.ComputePowerDrawWatts(pumpingSpeedLevel, Props.powerPerSpeedLevel)` on `PostSpawnSetup`, on `ReceiveCompSignal` (power/flick/breakdown signals), on `CompTickRare()`, and immediately when `pumpingSpeedLevel` is confirmed in `Dialog_ChamberValue`.
+- Applied via `CompPowerTrader.PowerOutput = -VacuumPhysics.ComputePowerDrawWatts(PumpingSpeedLevel, Props.powerPerSpeedLevel)` (only assigning when `power.PowerOutput != desiredOutput`) on `PostSpawnSetup`, on `ReceiveCompSignal` (power/flick/breakdown signals), on `CompTickRare()`, and immediately when `pumpingSpeedLevel` is confirmed in `Dialog_ChamberValue`.
 
 ### 4.4 Depressurization & Pressurization Physics (ISO 3529 Model)
 
-Chamber pressure regulation runs inside `CompTickRare()` **only** when `CurrentState == ChamberState.Operational` and `parent.Spawned && parent.Map != null`:
-1. Verifies `RoomSealUtility.IsCellSealedIndoors(parent.Position, parent.Map, out Room? room)` and reads `currentVacuum = RoomSealUtility.GetRawVacuum(room)`.
-2. On planetary maps (`!parent.Map.Biome.inVacuum`), if `currentVacuum > 0f`, calls `tracker?.RegisterRoom(room)` before the target-equality early return so active depressurized rooms remain tracked.
-3. If `currentVacuum == TargetVacuumFraction`, returns without modifying `room.Vacuum`.
-4. Otherwise, computes `nextVacuum` and assigns `room.Vacuum = nextVacuum`:
-   - **Depressurization**: when `currentVacuum < TargetVacuumFraction`.
-   - **Pressurization**: when `currentVacuum > TargetVacuumFraction`, reinterpreting `pumpingSpeedLevel` as the **Pressurization speed level**.
-5. On planetary maps, calls `tracker?.RegisterRoom(room)` if `nextVacuum > 0f`, or `tracker?.UnregisterRoom(room)` when `nextVacuum <= 0f`.
+Chamber pressure regulation runs inside `CompTickRare()`:
+1. Calls `UpdatePowerConsumption()` and `RefreshStateCore(forceDirtyMesh: false, out Room? room)`. Returns immediately unless `state == ChamberState.Operational`, `room != null`, `parent != null`, `parent.Spawned`, and `parent.Map != null`.
+2. Delegates atomically to `RoomSealUtility.TryStepRoomVacuum(room, TargetVacuumFraction, PumpingSpeedLevel, RareTickDeltaHours, Props.ceilingHeightMeters, Props.pumpingSpeedPerLevel, out float resultingVacuum)`. Under a per-room lock (`ConditionalWeakTable<Room, object> RoomLocks`), `TryStepRoomVacuum`:
+   - Re-verifies `RoomSealUtility.IsRoomSealedIndoors(room)` (returning `false` if breached).
+   - Reads `currentVacuum = RoomSealUtility.GetRawVacuum(room)`.
+   - Returns `true` without writing `room.Vacuum` when `currentVacuum == TargetVacuumFraction` (reporting `resultingVacuum = currentVacuum`).
+   - Otherwise computes `nextVacuum = VacuumPhysics.ComputeNextVacuum(...)` and writes `room.Vacuum = nextVacuum` when changed:
+     - **Depressurization**: when `currentVacuum < TargetVacuumFraction`.
+     - **Pressurization**: when `currentVacuum > TargetVacuumFraction`, reinterpreting `pumpingSpeedLevel` as the **Pressurization speed level**.
+3. On planetary maps (`map.Biome is { inVacuum: false }`), calls `MapComponent_VacuumTracker.GetTracker(map)?.RegisterRoom(room)` if `resultingVacuum > 0f`, or `tracker?.UnregisterRoom(room)` when `resultingVacuum <= 0f` (ensuring already-depressurized rooms stay tracked at target equilibrium and clearing tracking immediately once returned to `0%`).
 
 #### Physical Constants & Variables
 
@@ -363,7 +367,7 @@ $$v_{\text{next}} = v_{\text{cur}}\exp\!\left(-\frac{S}{V}\Delta t_h\right)$$
 3. **Multiple Chambers in One Room**:
    Sequential multiplicative updates in the same tick compose as $\exp(-S_1\Delta t_h / V)\exp(-S_2\Delta t_h / V) = \exp(-(S_1 + S_2)\Delta t_h / V)$ for both depressurization and pressurization, matching parallel ISO 3529 speed automatically.
 4. **Raw `Room.vacuum` Field Access vs `Room.Vacuum`**:
-   In RimWorld `1.7.5021` `Assembly-CSharp.dll`, `Room.Vacuum` returns `0f` when `!Map.Biome.inVacuum` and clamps values $\le \text{Room.MinVaccum}$ (`0.01f`) to `0f`. Therefore, `RoomSealUtility.GetRawVacuum(Room)` uses a `[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "vacuum")]` static extern accessor (`RoomVacuumField`) to read the raw underlying `vacuum` field directly (zero reflection / zero IL emit), allowing small per-tick steps below `1%` to accumulate properly in large rooms on both orbital and planetary maps while writing back via `room.Vacuum = nextVacuum`. When pressurization returns a planetary room to `0%`, `MapComponent_VacuumTracker.UnregisterRoom` immediately clears tracking and dirties `VacuumComponent`.
+   In RimWorld `1.7.5021` `Assembly-CSharp.dll`, `Room.Vacuum` returns `0f` when `!Map.Biome.inVacuum` and clamps values $\le \text{Room.MinVaccum}$ (`0.01f`) to `0f`. Therefore, `RoomSealUtility.GetRawVacuum(Room)` uses a `[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "vacuum")]` static extern accessor (`RoomVacuumField`) with `Volatile.Read` to read the raw underlying `vacuum` field directly (zero reflection / zero IL emit), allowing small per-tick steps below `1%` to accumulate properly in large rooms on both orbital and planetary maps while writing back via `room.Vacuum = nextVacuum` under per-room `RoomLocks` (`TryStepRoomVacuum`, `VentRoom`, `TryRestoreRoomVacuum`). When pressurization returns a planetary room to `0%`, `MapComponent_VacuumTracker.UnregisterRoom` immediately clears tracking and dirties `VacuumComponent`.
 
 ### 4.5 Planetary & Orbital Map Compatibility (Odyssey Integration)
 
@@ -373,7 +377,7 @@ In RimWorld `1.7.5021`, vanilla Odyssey gates several vacuum paths on `Map.Biome
 - `Verse.VacuumUtility.EverInVacuum` and `PawnVacuumTickInterval` check `BiomeDef.inVacuum`.
 - `Verse.HediffGiver_VacuumBurn.OnIntervalPassed`, `RimWorld.FireUtility.GetEffectiveVacuumForFire`, `Verse.MouseoverReadout.MouseoverReadoutOnGUI`, and `RimWorld.PlaySettings.DoMapControls` check `BiomeDef.inVacuum`.
 
-To make the Vacuum Chamber behave consistently on both orbital/space maps (`inVacuum == true`) and planetary maps (`inVacuum == false`), `VacuumChamberMod` (`HarmonyId = "hiroakiyamamoto.VacuumChamber"`) applies Harmony patches (`VacuumPatches`) paired with a map-scoped `MapComponent_VacuumTracker`:
+To make the Vacuum Chamber behave consistently on both orbital/space maps (`inVacuum == true`) and planetary maps (`inVacuum == false`), `VacuumChamberMod` (`HarmonyId = "hiroakiyamamoto.VacuumChamber"`) applies `VacuumPatches` directly via `harmony.CreateClassProcessor(typeof(VacuumPatches)).Patch()`, paired with a map-scoped `MapComponent_VacuumTracker`:
 
 1. **`Map.Biome.inVacuum` Transpilers (`VacuumPatches.IsVacuumActiveOnMap`)**:
    - Replaces `Map.Biome.inVacuum` checks with `map.Biome.inVacuum || MapComponent_VacuumTracker.HasActiveVacuumOnMap(map)` across 7 vanilla methods:
@@ -390,14 +394,15 @@ To make the Vacuum Chamber behave consistently on both orbital/space maps (`inVa
 3. **`Room.Vacuum` Getter Postfix**:
    - On planetary maps with active vacuum (`HasActiveVacuumOnMap(map)`):
      - For sealed indoor rooms (`RoomSealUtility.IsRoomSealedIndoors`), returns `RoomSealUtility.GetRawVacuum` (clamped to `0f` when `<= Room.MinVaccum`).
-     - For doorways (`__instance.IsDoorway && map.regionAndRoomUpdater.Enabled`), returns the average raw vacuum across adjacent linked rooms (clamped to `0f` when `<= Room.MinVaccum`).
-     - For unsealed/outdoor rooms, resets raw `vacuum` to `0f` if positive and returns `0f` so vacuum never leaks outdoors on a planet.
+     - For doorways (`__instance.IsDoorway && map.regionAndRoomUpdater.Enabled`), computes the average across adjacent non-doorway rooms (`ComputeDoorwayAverageVacuum`, summing `GetRawVacuum` for adjacent sealed indoor rooms and dividing by `adjacentCount`, clamped to `0f` when `<= Room.MinVaccum`).
+     - For unsealed/outdoor rooms, invokes `RoomSealUtility.VentRoom(__instance)` and returns `0f` so vacuum never leaks outdoors on a planet.
 4. **Room Seal & Geometry Hooks (`Room.Notify_RoofChanged`, `Room.Notify_RoomShapeChanged`)**:
-   - When a planetary room becomes unsealed, immediately invokes `MapComponent_VacuumTracker.NotifyRoomUnsealed(room)`, which vents `room.Vacuum = 0f` and unregisters the room.
-   - Both `Notify_RoofChanged` and `Notify_RoomShapeChanged` postfixes invoke `RefreshChambersOnMap(map)`, which uses `VacuumChamberDefOf.VC_VacuumChamber` and `map.listerThings.ThingsOfDef` to refresh `CurrentState` on all `Building_VacuumChamber` instances on the map in $O(C)$ time with zero allocations.
+   - When a planetary room becomes unsealed, immediately invokes `MapComponent_VacuumTracker.NotifyRoomUnsealed(room)`, which calls `RoomSealUtility.VentRoom(room)` and unregisters the room.
+   - `Room.Notify_RoofChanged` postfix invokes `MapChamberRegistry.RefreshForRoofChanged(map, __instance)`, refreshing only chambers indexed in that room via `ChamberRoomIndex<Room, CompVacuumChamber>` ($O(1)$ fast path on empty maps/rooms, $O(C_{\text{room}})$ otherwise).
+   - `Room.Notify_RoomShapeChanged` postfix invokes `MapChamberRegistry.RefreshForRoomShapeChanged(map, __instance)`, refreshing chambers in the changed room, unassigned chambers (`room == null`, e.g., previously under a wall), and any chambers indexed under dereferenced rooms ($O(C_{\text{room}} + R_c + C_{\text{null}})$) without `DefOf` registration or full-map `ListerThings` scans.
 5. **Periodic Sweep & Map Cleanup (`MapComponent_VacuumTracker`)**:
-   - Every `250` ticks (`MapComponentTick`) on planetary maps with active vacuum, sweeps `trackedRooms` and clears any dereferenced, unsealed, or `0%` rooms, venting stale rooms and dirtying `VacuumComponent` outside `syncLock`.
-   - On `MapRemoved()`, clears `trackedRooms`, `savedRoomCells`, `savedRoomVacuums`, `hasActiveVacuum`, and `cachedVacuumComponent`, and removes the map from `MapTrackers` (`ConditionalWeakTable`).
+   - Every `250` ticks (`MapComponentTick`) when `IsPlanetaryMap && Volatile.Read(ref activeRoomCount) > 0`, sweeps `trackedRooms` (`ConcurrentDictionary<Room, byte>`), removes any dereferenced, unsealed, or `<= 0f` rooms via `TryRemove` (decrementing `activeRoomCount`), vents them with `RoomSealUtility.VentRoom(room)`, and calls `DirtyVacuumComponent()` if any room was removed.
+   - On `MapRemoved()`, drains `trackedRooms` via `TryRemove` (preserving 1-to-1 `activeRoomCount` accounting), clears `savedRoomCells` and `savedRoomVacuums` under `scribeSync`, clears `cachedVacuumComponent`, calls `MapChamberRegistry.ClearMap(map)`, and removes the map from `MapTrackers` (`ConditionalWeakTable`).
 
 ---
 
@@ -431,7 +436,7 @@ Both gizmos open a shared parameterized `Verse.Window` subclass (`Dialog_Chamber
     - `[ - ]` decrements the integer value by `1` (or `shiftStep`: `10` for target vacuum, `5` for speed level when holding Shift), clamped to `min`, and syncs the text buffer.
     - `[ + ]` increments the integer value by `1` (or `shiftStep` when holding Shift), clamped to `max`, and syncs the text buffer.
     - Text field accepts integer entry within `[min, max]` and clamps on confirm.
-  - Footer action row: `[ Cancel ]` and `[ Confirm ]` (also triggered on Enter via `OnAcceptKeyPressed()`).
+  - Footer action row: `[ Cancel ]` and `[ Confirm ]` (also triggered on Enter via `OnAcceptKeyPressed()`), with thread-safe `syncLock` buffering and idempotent confirmation via `Interlocked.Exchange(ref committed, 1)`.
   - Confirming pumping speed changes immediately updates `CompPowerTrader.PowerOutput`.
 
 ### 5.3 Inspect Pane (`CompInspectStringExtra`)
@@ -453,18 +458,17 @@ Displays localized lines in the bottom-left inspect pane:
 
 ## 6. Persistence (`ExposeData`)
 
-1. **Chamber Settings (`CompVacuumChamber.PostExposeData()`)**:
-   - Saves and loads:
+1. **Chamber Settings (`CompVacuumChamber`)**:
+   - `Initialize(CompProperties props)` applies `Props.defaultTargetVacuum` and `Props.defaultPumpingSpeedLevel` (clamped) once when the component is created, so minified and reinstalled chambers retain player-configured values without relying on `Scribe.mode` in `PostSpawnSetup`.
+   - `PostExposeData()` saves and loads:
      - `targetVacuumPercent` (`int`, `0..100`, default `0`)
      - `pumpingSpeedLevel` (`int`, `1..50`, default `1`)
-   - On `LoadSaveMode.PostLoadInit`, clamps both values to valid bounds.
-   - On `PostSpawnSetup(bool respawningAfterLoad)`:
-     - When `!respawningAfterLoad && Scribe.mode == LoadSaveMode.Inactive` (fresh construction), initializes from `Props.defaultTargetVacuum` and `Props.defaultPumpingSpeedLevel` (clamped).
-     - Otherwise, clamps existing values.
-     - Recomputes `CompPowerTrader.PowerOutput` via `UpdatePowerConsumption()` and evaluates `ChamberState` via `RefreshState(forceDirtyMesh: false)`.
+     and clamps both during `LoadSaveMode.LoadingVars` and `LoadSaveMode.PostLoadInit`.
+   - `PostSpawnSetup(bool respawningAfterLoad)` clamps existing values via `ClampSettings()`, resolves `powerComp`, recomputes `CompPowerTrader.PowerOutput` via `UpdatePowerConsumption()`, and evaluates/registers `ChamberState` via `RefreshState(forceDirtyMesh: false)`.
+   - `PostDeSpawn(Map map, DestroyMode mode)` unregisters the chamber from `MapChamberRegistry`.
 2. **Planetary Room Vacuum (`MapComponent_VacuumTracker.ExposeData()` & `FinalizeInit()`)**:
-   - On saving planetary maps (`!map.Biome.inVacuum`), serializes one representative cell (`savedRoomCells`) and raw vacuum value (`savedRoomVacuums`) for each tracked sealed indoor room with `GetRawVacuum > 0f`.
-   - On `FinalizeInit()`, restores `room.Vacuum` and re-registers sealed rooms in `MapComponent_VacuumTracker`.
+   - Guarded by `scribeSync`, on saving planetary maps (`!map.Biome.inVacuum`), serializes one representative cell (`savedRoomCells`) and raw vacuum value (`savedRoomVacuums`) for each tracked sealed indoor room with `GetRawVacuum > 0f`, then clears the staging lists immediately after serialization.
+   - On `FinalizeInit()`, restores `room.Vacuum` via `RoomSealUtility.TryRestoreRoomVacuum(room, vacuum)` and re-registers sealed rooms in `MapComponent_VacuumTracker`.
 
 ---
 
@@ -474,40 +478,44 @@ Displays localized lines in the bottom-left inspect pane:
 
 | Type | Responsibility |
 | :--- | :--- |
-| `VacuumChamberMod` | `[StaticConstructorOnStartup]` entry point applying Harmony patches (`hiroakiyamamoto.VacuumChamber`) across `typeof(VacuumChamberMod).Assembly`. |
-| `VacuumChamberDefOf` | `[DefOf]` cache (`VC_VacuumChamber`) eliminating repeated runtime `DefDatabase<ThingDef>` lookups. |
+| `VacuumChamberMod` | `[StaticConstructorOnStartup]` entry point applying `VacuumPatches` directly via `harmony.CreateClassProcessor(typeof(VacuumPatches)).Patch()` (`hiroakiyamamoto.VacuumChamber`). |
+| `ChamberRoomIndex<TRoom, TChamber>` | Generic, thread-safe bidirectional index mapping chambers to containing rooms (including `null` for unassigned/wall-obstructed chambers) with zero RimWorld dependencies. |
+| `MapChamberRegistry` | Map-scoped static registry (`ConditionalWeakTable<Map, ChamberRoomIndex<Room, CompVacuumChamber>>`) supporting any `CompVacuumChamber` building variant without `DefOf` or full-map scans. |
 | `VacuumPhysics` | Stateless pure math: room volume, pumping speed, power draw, clamping, integer parsing (`ParseClampedInt`), pressurization mode check (`IsPressurizing`), state priority, ISO 3529 evacuation/pressurization step (no map/RimWorld side-effects; unit-testable). |
 | `ChamberState` | Operating state enum (`Unpowered = 0`, `Inoperable = 1`, `Operational = 2`). |
 | `ChamberTextures` | `[StaticConstructorOnStartup]` texture cache for command gizmo icons. |
-| `Building_VacuumChamber` | `Verse.Building` subclass caching `ChamberComp` via `Interlocked` and lock-free immutable `StateGraphicSet` snapshots (`GetOrCreateStateGraphics`) returning the `Graphic_Multi` matching `CompVacuumChamber.CurrentState`. |
+| `Building_VacuumChamber` | `Verse.Building` subclass caching `ChamberComp` via `Interlocked` and lock-free immutable `StateGraphicSet` snapshots (`GetOrCreateStateGraphics`, preserving `def.graphicData` shader, draw size, and offsets) returning the `Graphic_Multi` matching `CompVacuumChamber.CurrentState`. |
 | `CompProperties_VacuumChamber` | XML-configurable physics constants and state texture paths. |
-| `CompVacuumChamber` | `ThingComp` managing `ChamberState`, `CompTickRare()` depressurization/pressurization, `Command_Action` gizmos, inspect text, and `PostExposeData()`. |
-| `RoomSealUtility` | Shared helper for `IsRoomSealedIndoors`, `IsCellSealedIndoors`, and raw `Room.vacuum` field access via `[UnsafeAccessor]` (`RoomVacuumField`). |
+| `CompVacuumChamber` | `ThingComp` managing `ChamberState`, `MapChamberRegistry` registration, `CompTickRare()` delegation to `RoomSealUtility.TryStepRoomVacuum`, cached `Command_Action` gizmos, inspect text, and persistence. |
+| `RoomSealUtility` | Shared thread-safe helper for `IsRoomSealedIndoors`, `IsCellSealedIndoors`, `EvaluateCellRoom`, `[UnsafeAccessor]` raw `Room.vacuum` access (`RoomVacuumField`), and per-room locked vacuum mutations (`TryStepRoomVacuum`, `VentRoom`, `TryRestoreRoomVacuum`). |
 | `PlaceWorker_VacuumChamber` | Validates in-bounds, non-water, roofed, sealed indoor placement (`AllowsPlacing`) and highlights the target room perimeter in Spacer-cyan (`DrawGhost`). |
-| `Dialog_ChamberValue` | Reusable game-pausing `Window` (`[-] [TextInput] [+]`) for target vacuum and pumping/pressurization speed. |
-| `MapComponent_VacuumTracker` | Thread-safe per-map tracker (`ConditionalWeakTable`, `syncLock`, `volatile hasActiveVacuum`) for active planetary vacuum rooms, outdoor venting cleanup, save/load persistence, and `MapRemoved()` cleanup. |
-| `VacuumPatches` | Harmony transpilers and postfixes bridging Odyssey vacuum checks for planetary enclosed rooms and doorways. |
+| `Dialog_ChamberValue` | Reusable game-pausing `Window` (`[-] [TextInput] [+]`) with `syncLock` and `Interlocked` idempotent confirmation for target vacuum and pumping/pressurization speed. |
+| `MapComponent_VacuumTracker` | Lock-free-read per-map tracker (`ConditionalWeakTable`, `ConcurrentDictionary<Room, byte>`, `Interlocked` `activeRoomCount`, `scribeSync`) for active planetary vacuum rooms, outdoor venting cleanup, save/load persistence, and `MapRemoved()` cleanup. |
+| `VacuumPatches` | Harmony transpilers and postfixes bridging Odyssey vacuum checks for planetary enclosed rooms and doorways, and routing room roof/shape events to `MapChamberRegistry`. |
 
 ### 7.2 Time, Space & Thread-Safety Analysis
 
 - **Time Complexity**:
-  - `CompTickRare()` per chamber: $O(1)$ (`RoomSealUtility.IsCellSealedIndoors`, single `Math.Exp`, single `Room.Vacuum` write).
+  - `CompTickRare()` per chamber: $O(1)$ (`RoomSealUtility.EvaluateCellRoom`, `TryStepRoomVacuum`, single `Math.Exp`, single `Room.Vacuum` write).
   - `PlaceWorker_VacuumChamber.AllowsPlacing`: $O(1)$ bounds/terrain/roof/room property checks.
-  - `PlaceWorker_VacuumChamber.DrawGhost`: $O(\text{room.CellCount})$ per frame while placing or selected, with zero heap allocation in steady state via `[ThreadStatic]` `drawCellBuffer`.
-  - `VacuumPatches.RefreshChambersOnMap`: $O(C)$ where $C$ is the number of `VC_VacuumChamber` buildings on the map (`listerThings.ThingsOfDef`), avoiding room-contents enumeration.
-  - `MapComponent_VacuumTracker`: $O(1)$ active-map lookup via `ConditionalWeakTable` + `volatile bool` in Harmony patches; $O(R_{\text{active}})$ per `250`-tick sweep where $R_{\text{active}}$ is only the number of depressurized planetary rooms.
+  - `PlaceWorker_VacuumChamber.DrawGhost`: $O(\text{room.CellCount})$ per frame while placing or selected, with zero heap allocation in steady state via detached `[ThreadStatic]` `drawCellBuffer` (`MaxRetainedBufferCapacity = 1024`).
+  - `MapChamberRegistry.RefreshForRoofChanged`: $O(1)$ when the map or room has no chambers; $O(C_{\text{room}})$ otherwise.
+  - `MapChamberRegistry.RefreshForRoomShapeChanged`: $O(1)$ on empty maps; $O(C_{\text{room}} + R_c + C_{\text{null}})$ otherwise using a detached `[ThreadStatic]` `refreshBuffer` (`MaxRetainedBufferCapacity = 256`).
+  - `MapComponent_VacuumTracker`: $O(1)$ lock-free active-map lookup via `ConditionalWeakTable` + `Volatile.Read(ref activeRoomCount) > 0`; $O(R_{\text{active}})$ per `250`-tick sweep where $R_{\text{active}}$ is only the number of depressurized planetary rooms.
 - **Space Complexity**:
-  - $O(1)$ per chamber instance; $O(R_{\text{active}})$ `HashSet<Room>` per planetary map.
+  - $O(1)$ per chamber instance; $O(C_{\text{map}} + R_{\text{rooms}})$ in `MapChamberRegistry`; $O(R_{\text{active}})$ `ConcurrentDictionary<Room, byte>` per planetary map.
 - **Thread-Safety**:
   - `VacuumPhysics` exposes pure functions with zero mutable static state, safe under concurrent execution (verified with 10,000 `Parallel.For` iterations in `VacuumPhysicsTests`).
-  - `RoomSealUtility.RoomVacuumField` is a stateless `[UnsafeAccessor]` JIT-bound field accessor.
+  - `ChamberRoomIndex<TRoom, TChamber>` synchronizes mutations and queries with `syncLock` and exposes lock-free `Count` via `Volatile.Read` (verified under 4,000 concurrent `Parallel.For` mutations/queries in `ChamberRoomIndexTests`).
+  - `MapChamberRegistry` detaches its `[ThreadStatic]` `refreshBuffer` during iteration for reentrancy safety.
+  - `RoomSealUtility.RoomVacuumField` is a stateless `[UnsafeAccessor]` JIT-bound field accessor read with `Volatile.Read`; per-room writes (`TryStepRoomVacuum`, `VentRoom`, `TryRestoreRoomVacuum`) synchronize on `ConditionalWeakTable<Room, object> RoomLocks`.
   - `Building_VacuumChamber` uses `Volatile.Read`/`Volatile.Write` with immutable `StateGraphicSet` snapshots (`graphicSync`) and `Interlocked.CompareExchange` for `ChamberComp`.
-  - `CompVacuumChamber` synchronizes `currentState`, `targetVacuumPercent`, `pumpingSpeedLevel`, and `powerComp` using `Volatile` and `Interlocked` primitives; `Dialog_ChamberValue` guards `currentValue`/`editBuffer` with `syncLock`.
-  - `MapComponent_VacuumTracker` synchronizes `trackedRooms` mutations and sweeps using a per-instance `syncLock`, performs RimWorld component dirtying/venting outside `syncLock`, and exposes lock-free reads via `volatile bool hasActiveVacuum` backed by `ConditionalWeakTable<Map, MapComponent_VacuumTracker>`.
+  - `CompVacuumChamber` synchronizes `currentState`, `targetVacuumPercent`, `pumpingSpeedLevel`, and `powerComp` using `Volatile` and `Interlocked` primitives; `Dialog_ChamberValue` guards `currentValue`/`editBuffer` with `syncLock` and commits once via `Interlocked.Exchange`.
+  - `MapComponent_VacuumTracker` uses `ConcurrentDictionary<Room, byte>` (`trackedRooms`), `Interlocked`/`Volatile.Read` (`activeRoomCount`), `Interlocked.CompareExchange` (`cachedVacuumComponent`), and `scribeSync` strictly for save/load staging buffers, backed by `ConditionalWeakTable<Map, MapComponent_VacuumTracker>`.
 
 ### 7.3 Verifiable Physics Reference & Self-Test Suite
 
-[VacuumPhysicsTests.cs](../../VacuumChamber.Tests/VacuumPhysicsTests.cs) provides standalone offline verification for `VacuumPhysics` and `ChamberState` (covering volume, speed/power, clamping, `ParseClampedInt`, `IsPressurizing`, state priority, ISO 3529 single steps, target bounds, non-finite and extreme inputs, asymptotic snap, multi-chamber composition, sub-1% accumulation in large rooms, and parallel thread safety).
+[VacuumPhysicsTests.cs](../../VacuumChamber.Tests/VacuumPhysicsTests.cs) and [ChamberRoomIndexTests.cs](../../VacuumChamber.Tests/ChamberRoomIndexTests.cs) provide standalone offline verification for `VacuumPhysics`, `ChamberState`, and `ChamberRoomIndex<TRoom, TChamber>` (covering volume, speed/power, clamping, `ParseClampedInt`, `IsPressurizing`, state priority, ISO 3529 single steps, target bounds, non-finite and extreme inputs, asymptotic snap, multi-chamber composition, sub-1% accumulation in large rooms, parallel thread safety, and concurrent room index churn).
 
 ```csharp
 public static float ComputeNextVacuum(
@@ -525,7 +533,8 @@ public static float ComputeNextVacuum(
     }
 
     float clampedTarget = Math.Clamp(targetVacuum, 0f, 1f);
-    double clampedCurrent = Math.Clamp((double)currentVacuum, 0.0, 1.0);
+    float clampedCurrentFloat = Math.Clamp(currentVacuum, 0f, 1f);
+    double clampedCurrent = clampedCurrentFloat;
     if (roomCellCount <= 0
       || pumpingSpeedLevel <= 0
       || !float.IsFinite(deltaHours)
@@ -536,7 +545,7 @@ public static float ComputeNextVacuum(
       || speedPerLevel <= 0f
       || clampedCurrent == clampedTarget)
     {
-        return currentVacuum;
+        return clampedCurrentFloat;
     }
 
     double volumeM3 = ComputeRoomVolumeM3(roomCellCount, ceilingHeightMeters);
@@ -590,7 +599,8 @@ public static float ComputeNextVacuum(
 ## 8. Sources & References
 
 - **Requirements**: [requirements.md](./requirements.md)
+- **Variant Specifications**: [spec_wall_mounted.md](./spec_wall_mounted.md), [spec_floor_mounted.md](./spec_floor_mounted.md)
 - **ISO 3529-1**: Vacuum technology — Vocabulary — Part 1: General terms (volume flow rate / pumping speed $S = -(V/p)(dp/dt)$)
-- **RimWorld `1.7.5021` (`Assembly-CSharp.dll`)**: `Verse.Room` (`vacuum` field, `Vacuum`, `MinVaccum`, `Dereferenced`, `PsychologicallyOutdoors`, `TouchesMapEdge`, `OpenRoofCount`, `IsDoorway`, `Notify_RoofChanged`, `Notify_RoomShapeChanged`), `Verse.VacuumComponent` (`ActiveOnMap`, `MapComponentDraw`, `Dirty`), `Verse.VacuumUtility` (`EverInVacuum`, `PawnVacuumTickInterval`), `Verse.HediffGiver_VacuumBurn`, `RimWorld.FireUtility.GetEffectiveVacuumForFire`, `Verse.MouseoverReadout.MouseoverReadoutOnGUI`, `RimWorld.PlaySettings.DoMapControls`, `Verse.TerrainDef.IsWater`, `Verse.BuildableDef.useStuffTerrainAffordance`, `Verse.ThingDef.drawPlaceWorkersWhileSelected`, `Verse.ThingDef.drawPlaceWorkersWhileInstallBlueprintSelected`, `Verse.GenDraw.DrawFieldEdges`, `Verse.Thing.DirtyMapMesh`, `Verse.Window.forcePause`, `Verse.Widgets.TextFieldNumeric<T>`, `RimWorld.DefOfHelper`, `RimWorld.GenTicks.TickRareInterval`, `RimWorld.GenDate.TicksPerHour`.
+- **RimWorld `1.7.5021` (`Assembly-CSharp.dll`)**: `Verse.Room` (`vacuum` field, `Vacuum`, `MinVaccum`, `Dereferenced`, `PsychologicallyOutdoors`, `TouchesMapEdge`, `OpenRoofCount`, `IsDoorway`, `Notify_RoofChanged`, `Notify_RoomShapeChanged`), `Verse.VacuumComponent` (`ActiveOnMap`, `MapComponentDraw`, `Dirty`), `Verse.VacuumUtility` (`EverInVacuum`, `PawnVacuumTickInterval`), `Verse.HediffGiver_VacuumBurn`, `RimWorld.FireUtility.GetEffectiveVacuumForFire`, `Verse.MouseoverReadout.MouseoverReadoutOnGUI`, `RimWorld.PlaySettings.DoMapControls`, `Verse.TerrainDef.IsWater`, `Verse.BuildableDef.useStuffTerrainAffordance`, `Verse.ThingDef.drawPlaceWorkersWhileSelected`, `Verse.ThingDef.drawPlaceWorkersWhileInstallBlueprintSelected`, `Verse.GenDraw.DrawFieldEdges`, `Verse.Thing.DirtyMapMesh`, `Verse.Window.forcePause`, `Verse.Widgets.TextFieldNumeric<T>`, `RimWorld.GenTicks.TickRareInterval`, `RimWorld.GenDate.TicksPerHour`.
 - **RimWorld Core & Odyssey Defs**: `Data/Core/Defs/ResearchProjectDefs/ResearchProjects_2_Electricity.xml` (`AirConditioning`), `Data/Odyssey/Defs/ThingDefs_Buildings/Buildings_Orbital.xml` (`OxygenPump`, `VacBarrier`, `OrbitalScanner`), `Data/Odyssey/Defs/ResearchProjectDefs/ResearchProjects_Misc.xml`.
-- **.NET Runtime**: `System.Runtime.CompilerServices.UnsafeAccessorAttribute` (direct field access to `Verse.Room.vacuum`).
+- **.NET Runtime**: `System.Runtime.CompilerServices.UnsafeAccessorAttribute` (direct field access to `Verse.Room.vacuum`), `System.Collections.Concurrent.ConcurrentDictionary<TKey, TValue>`, `System.Runtime.CompilerServices.ConditionalWeakTable<TKey, TValue>`.

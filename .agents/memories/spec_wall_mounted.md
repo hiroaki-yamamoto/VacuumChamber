@@ -51,9 +51,10 @@ VacuumChamber/ (Mod Root)
 │   └── ChineseTraditional/DefInjected/ThingDef/Buildings_VacuumChamber.xml (+ VC_WallVacuumChamber)
 └── VacuumChamber/
     ├── Building_VacuumChamber.cs   (propagate def.graphicData draw offsets when creating state graphics)
-    ├── VacuumChamberDefOf.cs       (add VC_WallVacuumChamber)
-    ├── VacuumPatches.cs            (include VC_WallVacuumChamber in RefreshChambersOnMap)
-    └── PlaceWorker_VacuumChamber.cs (reject doorway cells cleanly)
+    ├── ChamberRoomIndex.cs         (bidirectional room-to-chamber index shared across all variants)
+    ├── MapChamberRegistry.cs       (room-scoped refresh on roof/shape events without DefOf or ListerThings scans)
+    ├── CompVacuumChamber.cs        (register/update and unregister chamber in MapChamberRegistry)
+    └── RoomSealUtility.cs          (exclude doorway cells via !room.IsDoorway and resolve containing room)
 ```
 
 ### 2.2 Texture Assets & Visual Design
@@ -191,7 +192,7 @@ Defined in `1.7/Defs/ThingDefs_Buildings/Buildings_VacuumChamber.xml` alongside 
 
 - Uses the exact same state machine (`Unpowered > Inoperable > Operational`) via `VacuumPhysics.EvaluateState(isPowered, isSealedIndoors)` and `CompVacuumChamber.RefreshState`.
 - **Supporting Wall vs. Room Breach**:
-  - If the room becomes unsealed elsewhere (another wall or roof removed), `Room.Notify_RoofChanged` / `Room.Notify_RoomShapeChanged` calls `VacuumPatches.RefreshChambersOnMap`, transitioning `VC_WallVacuumChamber` to `Inoperable` (or `Unpowered` if unpowered) and auto-recovering to `Operational` once repaired.
+  - If the room becomes unsealed elsewhere (another wall or roof removed), `Room.Notify_RoofChanged` / `Room.Notify_RoomShapeChanged` calls `MapChamberRegistry.RefreshForRoofChanged` / `MapChamberRegistry.RefreshForRoomShapeChanged`, transitioning `VC_WallVacuumChamber` to `Inoperable` (or `Unpowered` if unpowered) and auto-recovering to `Operational` once repaired.
   - Because `isAttachment = true`, destruction or deconstruction of the directly supporting wall follows RimWorld's native wall-attachment handling.
 - **Graphic Offset Propagation in `Building_VacuumChamber`**:
   - `Building_VacuumChamber.GetOrCreateStateGraphics(CompProperties_VacuumChamber props)` must supply `def.graphicData` when instantiating each state's `Graphic_Multi` (instead of omitting `GraphicData`), ensuring `drawOffsetNorth/South/East/West` from `VC_WallVacuumChamber`'s XML `<graphicData>` are applied in all 3 visual states (`Unpowered`, `Operational`, `Inoperable`) while remaining cached in the immutable `StateGraphicSet` snapshot.
@@ -209,9 +210,9 @@ Defined in `1.7/Defs/ThingDefs_Buildings/Buildings_VacuumChamber.xml` alongside 
 ### 4.4 Planetary & Orbital Map Compatibility
 
 - Reuses `MapComponent_VacuumTracker` and `VacuumPatches` identically on both orbital (`inVacuum == true`) and planetary (`inVacuum == false`) maps.
-- **`VacuumChamberDefOf` & `VacuumPatches.RefreshChambersOnMap`**:
-  - `VacuumChamberDefOf` adds `public static ThingDef? VC_WallVacuumChamber;`.
-  - `VacuumPatches.RefreshChambersOnMap(Map)` iterates all registered Vacuum Chamber `ThingDef`s (`VC_VacuumChamber` and variants) via `map.listerThings.ThingsOfDef` so roof/shape events immediately refresh wall-mounted chambers as well.
+- **Room-Indexed Refresh (`MapChamberRegistry` & `ChamberRoomIndex`)**:
+  - `CompVacuumChamber` registers and updates each spawned `VC_WallVacuumChamber` under its containing `Room` via `MapChamberRegistry.RegisterOrUpdate` (using `RoomSealUtility.EvaluateCellRoom`) and unregisters on `PostDeSpawn`.
+  - `VacuumPatches` routes `Room.Notify_RoofChanged` and `Room.Notify_RoomShapeChanged` to `MapChamberRegistry.RefreshForRoofChanged` / `MapChamberRegistry.RefreshForRoomShapeChanged`, automatically refreshing wall-mounted chambers alongside all other `CompVacuumChamber` variants without `DefOf` registration or full-map `ListerThings` scans.
 
 ---
 
@@ -235,28 +236,28 @@ Identical to [spec.md §5](./spec.md#5-user-interface--controls):
 
 ### 7.1 Component Reuse & Minimal Delta
 
-- **Reused without duplication**: `CompVacuumChamber`, `CompProperties_VacuumChamber`, `VacuumPhysics`, `ChamberState`, `ChamberTextures`, `Dialog_ChamberValue`, `RoomSealUtility`, `MapComponent_VacuumTracker`.
+- **Reused without duplication**: `CompVacuumChamber`, `CompProperties_VacuumChamber`, `VacuumPhysics`, `ChamberState`, `ChamberTextures`, `Dialog_ChamberValue`, `RoomSealUtility`, `MapComponent_VacuumTracker`, `MapChamberRegistry`, `ChamberRoomIndex<TRoom, TChamber>`.
 - **Shared enhancements**:
-  - `Building_VacuumChamber`: Pass `def.graphicData` when resolving state `Graphic_Multi` instances so wall draw offsets render accurately for all states (`O(1)` cached lookup).
-  - `VacuumChamberDefOf` + `VacuumPatches.RefreshChambersOnMap`: Support all chamber `ThingDef`s in `O(\sum C_i)` time with zero per-call heap allocations.
-  - `PlaceWorker_VacuumChamber` / `RoomSealUtility`: Ensure doorway cells (`room.IsDoorway`) are rejected consistently.
+  - `Building_VacuumChamber`: Passes `def.graphicData` when resolving state `Graphic_Multi` instances so wall draw offsets render accurately for all states (`O(1)` cached lookup).
+  - `MapChamberRegistry` + `ChamberRoomIndex<Room, CompVacuumChamber>`: Automatically supports any `ThingDef` with `CompVacuumChamber` (Open/Closed Principle) without `DefOf` registration or full-map `ListerThings` scans.
+  - `RoomSealUtility` (`IsRoomSealedIndoors` / `EvaluateCellRoom`): Excludes doorway cells (`!room.IsDoorway`) consistently during both placement and state evaluation.
 
 ### 7.2 Complexity & Thread-Safety
 
-- **Time Complexity**: $O(1)$ per chamber `CompTickRare()`; $O(1)$ `AllowsPlacing`; $O(\text{room.CellCount})$ `DrawGhost` with `[ThreadStatic]` buffer reuse; $O(\sum C_i)$ map refresh on room events.
+- **Time Complexity**: $O(1)$ per chamber `CompTickRare()`; $O(1)$ `AllowsPlacing`; $O(\text{room.CellCount})$ `DrawGhost` with detached `[ThreadStatic]` buffer reuse; $O(1)$ empty/unoccupied fast path or $O(C_{\text{room}})$ on roof change and $O(C_{\text{room}} + R_c + C_{\text{null}})$ on room shape change via `MapChamberRegistry`.
 - **Space Complexity**: $O(1)$ per wall-mounted chamber instance.
-- **Thread-Safety**: Inherits `Volatile` / `Interlocked` synchronization in `Building_VacuumChamber` and `CompVacuumChamber`, stateless `VacuumPhysics`, and `[ThreadStatic]` `drawCellBuffer`.
+- **Thread-Safety**: Inherits `Volatile` / `Interlocked` synchronization in `Building_VacuumChamber` and `CompVacuumChamber`, `syncLock` / `Volatile.Read` in `ChamberRoomIndex`, per-room `RoomLocks` in `RoomSealUtility`, stateless `VacuumPhysics`, and detached `[ThreadStatic]` buffers (`drawCellBuffer` and `refreshBuffer`).
 
 ### 7.3 Acceptance Criteria Checklist
 
-- [ ] `1x1` rotatable wall-mounted building (`isAttachment = true`, `isEdifice = false`, `Standable`, `BuildingOnTop`), stuff-selectable (`Metallic`), Spacer-tier aesthetic with wall-side directional draw offsets (`North: +0.75`, `South: -0.60`, `West/East: ±0.65`).
-- [ ] Unlocked by `VC_VacuumChamber` research (`Spacer`, `AirConditioning`, `HiTechResearchBench`, `MultiAnalyzer`), construction skill `6`.
-- [ ] Power draw `250 W * pumpingSpeedLevel` (`250 W`–`12,500 W`).
-- [ ] Placement requires an attached wall (`Placeworker_AttachedToWall`), rejects water, doorways, and unsealed/outdoor locations, and ignores foundation/flooring/fertility/plantability indoors.
-- [ ] Target sealed indoor room perimeter highlighted in Spacer-cyan during placement, install blueprint selection, and selection.
-- [ ] Visual state transitions (`Unpowered > Inoperable > Operational`) reflect on the wall-offset sprites and auto-recover on wall/roof repair.
-- [ ] Target vacuum (`0%`–`100%`) and speed (`1`–`50`) UI dialogs pause the game and drive ISO 3529 evacuation/pressurization identically on orbital and planetary maps.
-- [ ] Localized in `English`, `Japanese`, and `ChineseTraditional`.
+- [x] `1x1` rotatable wall-mounted building (`isAttachment = true`, `isEdifice = false`, `Standable`, `BuildingOnTop`), stuff-selectable (`Metallic`), Spacer-tier aesthetic with wall-side directional draw offsets (`North: +0.75`, `South: -0.60`, `West/East: ±0.65`).
+- [x] Unlocked by `VC_VacuumChamber` research (`Spacer`, `AirConditioning`, `HiTechResearchBench`, `MultiAnalyzer`), construction skill `6`.
+- [x] Power draw `250 W * pumpingSpeedLevel` (`250 W`–`12,500 W`).
+- [x] Placement requires an attached wall (`Placeworker_AttachedToWall`), rejects water, doorways, and unsealed/outdoor locations, and ignores foundation/flooring/fertility/plantability indoors.
+- [x] Target sealed indoor room perimeter highlighted in Spacer-cyan during placement, install blueprint selection, and selection.
+- [x] Visual state transitions (`Unpowered > Inoperable > Operational`) reflect on the wall-offset sprites and auto-recover on wall/roof repair.
+- [x] Target vacuum (`0%`–`100%`) and speed (`1`–`50`) UI dialogs pause the game and drive ISO 3529 evacuation/pressurization identically on orbital and planetary maps.
+- [x] Localized in `English`, `Japanese`, and `ChineseTraditional`.
 
 ---
 

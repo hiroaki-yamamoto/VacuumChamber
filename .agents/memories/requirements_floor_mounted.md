@@ -18,12 +18,12 @@ This document defines the requirements for adding a **floor-mounted embedded (`V
   - Adjust vacuum level
   - Adjust chamber pumping speed level
 - Object definition additions (`1.7/Defs/ThingDefs_Buildings/Buildings_VacuumChamber.xml`)
-- Runtime code updates to support the floor-mounted embedded variant (including `DefOf` registration, map-wide state refresh on room/roof changes, and doorway placement prevention for non-edifice placement)
+- Runtime code updates to support the floor-mounted embedded variant (including room-indexed chamber state refresh on room/roof changes—tracking unassigned/wall-obstructed chambers so removal of an obstructing wall wakes the chamber—without `DefOf` registration or full-map scans, and doorway exclusion for non-edifice placement)
 - Language file updates (`DefInjected/ThingDef/Buildings_VacuumChamber.xml`):
   - English
   - Japanese
   - Traditional Chinese
-- Mod documentation updates (such as `README.md`, once implemented)
+- Mod documentation updates (such as `README.md` and `About/About.xml`)
 
 # Non-Functional Requirements
 
