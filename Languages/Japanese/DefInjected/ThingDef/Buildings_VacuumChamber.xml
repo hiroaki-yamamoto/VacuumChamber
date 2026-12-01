@@ -4,4 +4,10 @@
   <VC_VacuumChamber.label>真空チャンバー</VC_VacuumChamber.label>
   <VC_VacuumChamber.description>密閉された屋内の空気を排出または供給し、設定した目標真空度を維持するコンパクトな先進技術設備です。現在の真空度が目標未満のときは減圧し、目標を上回るときは与圧します。屋内への設置と電力供給が必要で、壁や屋根が破損して屋外扱いになると稼働を停止し、修復されると自動的に再開します。\n\n排気・与圧速度レベル1につき速度が100 m³/h増加し、消費電力は250 Wずつ上昇します。</VC_VacuumChamber.description>
 
+  <VC_WallVacuumChamber.label>壁掛け真空チャンバー</VC_WallVacuumChamber.label>
+  <VC_WallVacuumChamber.description>床面積を占有せずに密閉された屋内の空気を排出または供給し、設定した目標真空度を維持する壁掛け型の先進技術設備です。現在の真空度が目標未満のときは減圧し、目標を上回るときは与圧します。密閉された室内の壁面への設置と電力供給が必要で、壁や屋根が破損して屋外扱いになると稼働を停止し、修復されると自動的に再開します。\n\n排気・与圧速度レベル1につき速度が100 m³/h増加し、消費電力は250 Wずつ上昇します。</VC_WallVacuumChamber.description>
+
+  <VC_FloorVacuumChamber.label>床埋め込み真空チャンバー</VC_FloorVacuumChamber.label>
+  <VC_FloorVacuumChamber.description>通行やゾーン・家具の配置を妨げずに密閉された屋内の空気を排出または供給し、設定した目標真空度を維持する床埋め込み型の先進技術設備です。現在の真空度が目標未満のときは減圧し、目標を上回るときは与圧します。屋内への設置と電力供給が必要で、壁や屋根が破損して屋外扱いになると稼働を停止し、修復されると自動的に再開します。\n\n排気・与圧速度レベル1につき速度が100 m³/h増加し、消費電力は250 Wずつ上昇します。</VC_FloorVacuumChamber.description>
+
 </LanguageData>

@@ -73,14 +73,15 @@ namespace VacuumChamber
         }
 
         Shader shader = ShaderTypeDefOf.CutoutComplex.Shader;
-        Vector2 drawSize = def.graphicData != null ? def.graphicData.drawSize : Vector2.one;
+        GraphicData? graphicData = def.graphicData;
+        Vector2 drawSize = graphicData != null ? graphicData.drawSize : Vector2.one;
 
         StateGraphicSet updated = new StateGraphicSet(
           colorOne,
           colorTwo,
-          GraphicDatabase.Get<Graphic_Multi>(props.unpoweredTexPath, shader, drawSize, colorOne, colorTwo),
-          GraphicDatabase.Get<Graphic_Multi>(props.operationalTexPath, shader, drawSize, colorOne, colorTwo),
-          GraphicDatabase.Get<Graphic_Multi>(props.inoperableTexPath, shader, drawSize, colorOne, colorTwo));
+          GraphicDatabase.Get<Graphic_Multi>(props.unpoweredTexPath, shader, drawSize, colorOne, colorTwo, graphicData, null),
+          GraphicDatabase.Get<Graphic_Multi>(props.operationalTexPath, shader, drawSize, colorOne, colorTwo, graphicData, null),
+          GraphicDatabase.Get<Graphic_Multi>(props.inoperableTexPath, shader, drawSize, colorOne, colorTwo, graphicData, null));
 
         Volatile.Write(ref cachedGraphics, updated);
         return updated;

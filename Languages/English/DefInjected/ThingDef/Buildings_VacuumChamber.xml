@@ -4,4 +4,10 @@
   <VC_VacuumChamber.label>vacuum chamber</VC_VacuumChamber.label>
   <VC_VacuumChamber.description>A compact spacer-tier pressure control unit that evacuates or pressurizes a sealed indoor room to maintain the target vacuum level. Depressurizes when current vacuum is below the target and pressurizes when above it. Must be placed indoors and supplied with electrical power; if the room is breached or unroofed, operation halts until the enclosure is sealed again.\n\nPower draw scales at 250 W per speed level (100 m³/h pumping or pressurization rate per level).</VC_VacuumChamber.description>
 
+  <VC_WallVacuumChamber.label>wall-mounted vacuum chamber</VC_WallVacuumChamber.label>
+  <VC_WallVacuumChamber.description>A wall-mounted spacer-tier pressure control unit that evacuates or pressurizes a sealed indoor room to maintain the target vacuum level without occupying floor space. Depressurizes when current vacuum is below the target and pressurizes when above it. Must be mounted on an interior wall in a sealed room and supplied with electrical power; if the room is breached or unroofed, operation halts until the enclosure is sealed again.\n\nPower draw scales at 250 W per speed level (100 m³/h pumping or pressurization rate per level).</VC_WallVacuumChamber.description>
+
+  <VC_FloorVacuumChamber.label>floor-mounted vacuum chamber</VC_FloorVacuumChamber.label>
+  <VC_FloorVacuumChamber.description>A flush floor-embedded spacer-tier pressure control unit that evacuates or pressurizes a sealed indoor room to maintain the target vacuum level without obstructing walkways, zones, or furniture. Depressurizes when current vacuum is below the target and pressurizes when above it. Must be placed indoors and supplied with electrical power; if the room is breached or unroofed, operation halts until the enclosure is sealed again.\n\nPower draw scales at 250 W per speed level (100 m³/h pumping or pressurization rate per level).</VC_FloorVacuumChamber.description>
+
 </LanguageData>

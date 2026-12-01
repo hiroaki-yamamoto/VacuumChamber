@@ -1,6 +1,6 @@
 # Vacuum Chamber
 
-A **RimWorld (1.7)** mod for the **Odyssey** DLC that adds a Spacer-tier, rotatable `1x1` **Vacuum Chamber** building capable of depressurizing and pressurizing enclosed indoor rooms to maintain a controlled partial or full vacuum on both orbital/space and planetary maps.
+A **RimWorld (1.7)** mod for the **Odyssey** DLC that adds Spacer-tier, rotatable **Vacuum Chamber** buildings (freestanding, wall-mounted, and flush floor-embedded variants) capable of depressurizing and pressurizing enclosed indoor rooms to maintain a controlled partial or full vacuum on both orbital/space and planetary maps.
 
 ## Requirements & Compatibility
 
@@ -23,22 +23,20 @@ A **RimWorld (1.7)** mod for the **Odyssey** DLC that adds a Spacer-tier, rotata
   - **Inoperable**: Powered, but the room is outdoors or unsealed (warning indicators). Automatically resumes once walls and roofs are repaired.
 - **Customizable & Relocatable**: Uses selectable **Metallic** materials (which tint the housing), can be rotated in 4 directions, and can be uninstalled and reinstalled.
 
-## Unlocking & Building
+## Variants & Unlocking
 
-| Property | Value |
-| :--- | :--- |
-| **Research Project** | `vacuum chamber` (`Spacer`, cost: `2,000`) |
-| **Research Prerequisites** | `Air Conditioning` |
-| **Research Facilities** | `Hi-Tech Research Bench` + `Multi-Analyzer` |
-| **Build Menu Tab** | **Odyssey** |
-| **Construction Skill** | `6` |
-| **Build Cost** | `60` Metallic stuff (Steel, Plasteel, etc.), `3` Component, `1` Advanced Component |
-| **Work to Build** | `3,500` |
-| **Dimensions & Stats** | `1x1` (rotatable), `150` HP, `25` kg, `0.2` flammability, `-4` beauty, passable (`40` path cost) |
+All three variants are unlocked together by the **vacuum chamber** Spacer research (`2,000` cost, requires `Air Conditioning`, `Hi-Tech Research Bench`, and `Multi-Analyzer`) and require **Construction 6** under the **Odyssey** build tab:
+
+| Variant | Placement | Passability | Build Cost | Stats |
+| :--- | :--- | :--- | :--- | :--- |
+| **Vacuum Chamber** (`VC_VacuumChamber`) | Indoor floor (`1x1`, rotatable) | `PassThroughOnly` (`40` path cost) | `60` Metallic, `3` Component, `1` Adv. Component | `150` HP, `25` kg, `-4` beauty |
+| **Wall-Mounted Vacuum Chamber** (`VC_WallVacuumChamber`) | Attached to an indoor wall (`1x1`, rotatable) | `Standable` (`0` path cost) | `50` Metallic, `3` Component, `1` Adv. Component | `120` HP, `15` kg, `-2` beauty |
+| **Floor-Mounted Vacuum Chamber** (`VC_FloorVacuumChamber`) | Flush embedded in indoor floor (`1x1`, rotatable) | `Standable` (`0` path cost, coexists with zones/furniture) | `60` Metallic, `3` Component, `1` Adv. Component | `150` HP, `25` kg, `-2` beauty |
 
 ### Placement Rules
 
-- Must be placed inside a **roofed, enclosed indoor room**.
+- Must be placed inside a **roofed, enclosed indoor room** (not inside doorways).
+- The **Wall-Mounted Vacuum Chamber** must additionally be mounted against a wall.
 - Cannot be placed **outdoors** or **on water**.
 - Terrain flooring, foundations, soil fertility, and plantability do not restrict indoor placement.
 

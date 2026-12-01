@@ -267,13 +267,25 @@ namespace VacuumChamber
     }
 
     /// <summary>
-    /// Refreshes all Vacuum Chambers on <paramref name="map"/> in O(C) time with zero allocations,
-    /// avoiding O(T_room) room-contents enumeration and runtime <see cref="DefDatabase{T}"/> lookups.
+    /// Refreshes all Vacuum Chambers (freestanding, wall-mounted, and floor-mounted) on <paramref name="map"/>
+    /// in O(C) time with zero allocations, avoiding O(T_room) room-contents enumeration and runtime
+    /// <see cref="DefDatabase{T}"/> lookups.
     /// </summary>
     private static void RefreshChambersOnMap(Map map)
     {
-      ThingDef? chamberDef = VacuumChamberDefOf.VC_VacuumChamber;
-      if (chamberDef == null || map.listerThings == null)
+      if (map.listerThings == null)
+      {
+        return;
+      }
+
+      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_VacuumChamber);
+      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_WallVacuumChamber);
+      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_FloorVacuumChamber);
+    }
+
+    private static void RefreshChambersOfDef(Map map, ThingDef? chamberDef)
+    {
+      if (chamberDef == null)
       {
         return;
       }

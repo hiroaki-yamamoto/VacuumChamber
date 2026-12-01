@@ -24,14 +24,15 @@ namespace VacuumChamber
     }
 
     /// <summary>
-    /// Determines whether <paramref name="room"/> is a valid, sealed indoor room.
+    /// Determines whether <paramref name="room"/> is a valid, sealed indoor room (excluding doorways).
     /// </summary>
     /// <param name="room">The room to inspect.</param>
-    /// <returns><c>true</c> if the room is enclosed and fully roofed; otherwise <c>false</c>.</returns>
+    /// <returns><c>true</c> if the room is enclosed, fully roofed, and not a doorway; otherwise <c>false</c>.</returns>
     public static bool IsRoomSealedIndoors(Room? room)
     {
       return room != null
         && !room.Dereferenced
+        && !room.IsDoorway
         && !room.PsychologicallyOutdoors
         && !room.TouchesMapEdge
         && room.OpenRoofCount == 0;

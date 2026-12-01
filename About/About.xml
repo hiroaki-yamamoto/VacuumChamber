@@ -9,7 +9,7 @@
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
-  <description>Adds a Spacer-tier, rotatable Vacuum Chamber building capable of depressurizing and pressurizing enclosed indoor rooms to maintain partial or full vacuum using ISO 3529 vacuum technology physics.
+  <description>Adds Spacer-tier, rotatable Vacuum Chamber buildings (freestanding, wall-mounted, and floor-mounted variants) capable of depressurizing and pressurizing enclosed indoor rooms to maintain partial or full vacuum using ISO 3529 vacuum technology physics.
 
 Features:
 - Adjust target vacuum (0% to 100%) and pumping/pressurization speed level (1 to 50, at 100 m³/h and 250 W per level).

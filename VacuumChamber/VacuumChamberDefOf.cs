@@ -10,8 +10,14 @@ namespace VacuumChamber
   [DefOf]
   public static class VacuumChamberDefOf
   {
-    /// <summary>ThingDef for the Vacuum Chamber building.</summary>
+    /// <summary>ThingDef for the freestanding Vacuum Chamber building.</summary>
     public static ThingDef? VC_VacuumChamber;
+
+    /// <summary>ThingDef for the wall-mounted Vacuum Chamber building.</summary>
+    public static ThingDef? VC_WallVacuumChamber;
+
+    /// <summary>ThingDef for the floor-mounted embedded Vacuum Chamber building.</summary>
+    public static ThingDef? VC_FloorVacuumChamber;
 
     static VacuumChamberDefOf()
     {

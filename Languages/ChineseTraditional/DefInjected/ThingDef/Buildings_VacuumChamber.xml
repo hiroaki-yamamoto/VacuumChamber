@@ -4,4 +4,10 @@
   <VC_VacuumChamber.label>真空室裝置</VC_VacuumChamber.label>
   <VC_VacuumChamber.description>緊湊型的太空時代氣壓調節設備，能對密閉室內空間進行抽氣減壓或加壓以維持設定的目標真空度。當目前真空度低於目標時進行減壓，高於目標時進行加壓。必須安裝於室內並接通電力；若牆壁或屋頂受損導致不再密閉，運作將暫停，並在重新密封後自動恢復。\n\n每級速度提供 100 m³/h 的抽氣／加壓速率並消耗 250 W 電力。</VC_VacuumChamber.description>
 
+  <VC_WallVacuumChamber.label>壁掛式真空室裝置</VC_WallVacuumChamber.label>
+  <VC_WallVacuumChamber.description>不佔用地面空間的壁掛式太空時代氣壓調節設備，能對密閉室內空間進行抽氣減壓或加壓以維持設定的目標真空度。當目前真空度低於目標時進行減壓，高於目標時進行加壓。必須安裝於密閉室內的牆面上並接通電力；若牆壁或屋頂受損導致不再密閉，運作將暫停，並在重新密封後自動恢復。\n\n每級速度提供 100 m³/h 的抽氣／加壓速率並消耗 250 W 電力。</VC_WallVacuumChamber.description>
+
+  <VC_FloorVacuumChamber.label>嵌入式地板真空室裝置</VC_FloorVacuumChamber.label>
+  <VC_FloorVacuumChamber.description>不妨礙人員通行、儲存區或家具擺放的嵌入式地板太空時代氣壓調節設備，能對密閉室內空間進行抽氣減壓或加壓以維持設定的目標真空度。當目前真空度低於目標時進行減壓，高於目標時進行加壓。必須安裝於室內並接通電力；若牆壁或屋頂受損導致不再密閉，運作將暫停，並在重新密封後自動恢復。\n\n每級速度提供 100 m³/h 的抽氣／加壓速率並消耗 250 W 電力。</VC_FloorVacuumChamber.description>
+
 </LanguageData>
