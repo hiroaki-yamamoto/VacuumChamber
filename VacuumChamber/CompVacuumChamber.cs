@@ -15,10 +15,22 @@ namespace VacuumChamber
     private const float RareTickDeltaHours = (float)GenTicks.TickRareInterval / GenDate.TicksPerHour;
     private const int InspectStringInitialCapacity = 192;
 
+    private readonly Action openTargetVacuumDialogAction;
+    private readonly Action openPumpingSpeedDialogAction;
+
     private int targetVacuumPercent = VacuumPhysics.MinVacuumPercent;
     private int pumpingSpeedLevel = VacuumPhysics.MinPumpingSpeedLevel;
     private int currentState = (int)ChamberState.Unpowered;
     private CompPowerTrader? powerComp;
+
+    /// <summary>
+    /// Initializes a new instance of <see cref="CompVacuumChamber"/> and caches dialog action delegates.
+    /// </summary>
+    public CompVacuumChamber()
+    {
+      openTargetVacuumDialogAction = OpenTargetVacuumDialog;
+      openPumpingSpeedDialogAction = OpenPumpingSpeedDialog;
+    }
 
     /// <summary>Gets the XML configuration properties for this chamber.</summary>
     public CompProperties_VacuumChamber Props => (CompProperties_VacuumChamber)props;
@@ -36,22 +48,38 @@ namespace VacuumChamber
     public float TargetVacuumFraction => TargetVacuumPercent / 100f;
 
     /// <inheritdoc />
+    public override void Initialize(CompProperties props)
+    {
+      base.Initialize(props);
+
+      // Apply XML defaults once on component creation so minified/reinstalled chambers preserve player settings.
+      CompProperties_VacuumChamber chamberProps = Props;
+      Volatile.Write(
+        ref targetVacuumPercent,
+        VacuumPhysics.ClampTargetVacuumPercent(chamberProps.defaultTargetVacuum));
+      Volatile.Write(
+        ref pumpingSpeedLevel,
+        VacuumPhysics.ClampPumpingSpeedLevel(
+          chamberProps.defaultPumpingSpeedLevel,
+          chamberProps.maxPumpingSpeedLevel));
+    }
+
+    /// <inheritdoc />
     public override void PostSpawnSetup(bool respawningAfterLoad)
     {
       base.PostSpawnSetup(respawningAfterLoad);
 
-      bool isFreshPlacement = !respawningAfterLoad && Scribe.mode == LoadSaveMode.Inactive;
-      int rawTarget = isFreshPlacement ? Props.defaultTargetVacuum : Volatile.Read(ref targetVacuumPercent);
-      int rawSpeed = isFreshPlacement ? Props.defaultPumpingSpeedLevel : Volatile.Read(ref pumpingSpeedLevel);
-
-      Volatile.Write(ref targetVacuumPercent, VacuumPhysics.ClampTargetVacuumPercent(rawTarget));
-      Volatile.Write(
-        ref pumpingSpeedLevel,
-        VacuumPhysics.ClampPumpingSpeedLevel(rawSpeed, Props.maxPumpingSpeedLevel));
-
+      ClampSettings();
       ResolvePowerComp();
       UpdatePowerConsumption();
       RefreshState(forceDirtyMesh: false);
+    }
+
+    /// <inheritdoc />
+    public override void PostDeSpawn(Map map, DestroyMode mode = DestroyMode.Vanish)
+    {
+      MapChamberRegistry.Unregister(map, this);
+      base.PostDeSpawn(map, mode);
     }
 
     /// <inheritdoc />
@@ -74,43 +102,33 @@ namespace VacuumChamber
       UpdatePowerConsumption();
       ChamberState state = RefreshStateCore(forceDirtyMesh: false, out Room? room);
 
-      if (state != ChamberState.Operational || room == null || !parent.Spawned || parent.Map == null)
+      if (state != ChamberState.Operational || room == null || parent == null || !parent.Spawned)
       {
         return;
       }
 
-      float currentVacuum = RoomSealUtility.GetRawVacuum(room);
-      bool isPlanetaryMap = !parent.Map.Biome.inVacuum;
-      MapComponent_VacuumTracker? tracker = isPlanetaryMap
-        ? MapComponent_VacuumTracker.GetTracker(parent.Map)
-        : null;
-
-      if (isPlanetaryMap && currentVacuum > 0f)
-      {
-        tracker?.RegisterRoom(room);
-      }
-
-      float targetFraction = TargetVacuumFraction;
-      if (currentVacuum == targetFraction)
+      Map? map = parent.Map;
+      if (map == null)
       {
         return;
       }
 
-      int speedLevel = PumpingSpeedLevel;
-      float nextVacuum = VacuumPhysics.ComputeNextVacuum(
-        currentVacuum,
-        targetFraction,
-        room.CellCount,
-        speedLevel,
+      if (!RoomSealUtility.TryStepRoomVacuum(
+        room,
+        TargetVacuumFraction,
+        PumpingSpeedLevel,
         RareTickDeltaHours,
         Props.ceilingHeightMeters,
-        Props.pumpingSpeedPerLevel);
-
-      room.Vacuum = nextVacuum;
-
-      if (isPlanetaryMap)
+        Props.pumpingSpeedPerLevel,
+        out float resultingVacuum))
       {
-        if (nextVacuum > 0f)
+        return;
+      }
+
+      if (map.Biome is { inVacuum: false })
+      {
+        MapComponent_VacuumTracker? tracker = MapComponent_VacuumTracker.GetTracker(map);
+        if (resultingVacuum > 0f)
         {
           tracker?.RegisterRoom(room);
         }
@@ -173,12 +191,10 @@ namespace VacuumChamber
         defaultDesc = "VC_SetVacuumLevel_Desc".Translate(),
         icon = ChamberTextures.SetVacuumLevelIcon,
         groupKey = TargetVacuumGizmoGroupKey,
-        action = OpenTargetVacuumDialog,
+        action = openTargetVacuumDialogAction,
       };
 
-      bool isPressurizing = TryGetSealedRoomVacuum(out _, out float rawVacuum)
-        && VacuumPhysics.IsPressurizing(rawVacuum, targetPercent / 100f);
-
+      TryGetSealedRoomStatus(targetPercent, out _, out _, out bool isPressurizing);
       string speedLabelKey = isPressurizing
         ? "VC_SetPressurizationSpeed_Label"
         : "VC_SetPumpingSpeed_Label";
@@ -189,7 +205,7 @@ namespace VacuumChamber
         defaultDesc = "VC_SetPumpingSpeed_Desc".Translate(),
         icon = ChamberTextures.SetPumpingSpeedIcon,
         groupKey = PumpingSpeedGizmoGroupKey,
-        action = OpenPumpingSpeedDialog,
+        action = openPumpingSpeedDialogAction,
       };
     }
 
@@ -212,9 +228,11 @@ namespace VacuumChamber
       sb.Append("VC_Inspect_TargetVacuum".Translate(targetPercent));
 
       sb.AppendLine();
-      bool hasSealedRoom = TryGetSealedRoomVacuum(out Room? room, out float rawVacuum);
-      bool isPressurizing = hasSealedRoom
-        && VacuumPhysics.IsPressurizing(rawVacuum, targetPercent / 100f);
+      bool hasSealedRoom = TryGetSealedRoomStatus(
+        targetPercent,
+        out Room? room,
+        out float rawVacuum,
+        out bool isPressurizing);
 
       if (hasSealedRoom && room != null)
       {
@@ -250,18 +268,29 @@ namespace VacuumChamber
     public override void PostExposeData()
     {
       base.PostExposeData();
-      Scribe_Values.Look(ref targetVacuumPercent, "targetVacuumPercent", Props.defaultTargetVacuum);
-      Scribe_Values.Look(ref pumpingSpeedLevel, "pumpingSpeedLevel", Props.defaultPumpingSpeedLevel);
 
-      if (Scribe.mode == LoadSaveMode.PostLoadInit)
+      int target = TargetVacuumPercent;
+      int speed = PumpingSpeedLevel;
+      Scribe_Values.Look(ref target, "targetVacuumPercent", Props.defaultTargetVacuum);
+      Scribe_Values.Look(ref speed, "pumpingSpeedLevel", Props.defaultPumpingSpeedLevel);
+
+      if (Scribe.mode == LoadSaveMode.LoadingVars || Scribe.mode == LoadSaveMode.PostLoadInit)
       {
-        Volatile.Write(
-          ref targetVacuumPercent,
-          VacuumPhysics.ClampTargetVacuumPercent(targetVacuumPercent));
+        Volatile.Write(ref targetVacuumPercent, VacuumPhysics.ClampTargetVacuumPercent(target));
         Volatile.Write(
           ref pumpingSpeedLevel,
-          VacuumPhysics.ClampPumpingSpeedLevel(pumpingSpeedLevel, Props.maxPumpingSpeedLevel));
+          VacuumPhysics.ClampPumpingSpeedLevel(speed, Props.maxPumpingSpeedLevel));
       }
+    }
+
+    private void ClampSettings()
+    {
+      Volatile.Write(
+        ref targetVacuumPercent,
+        VacuumPhysics.ClampTargetVacuumPercent(TargetVacuumPercent));
+      Volatile.Write(
+        ref pumpingSpeedLevel,
+        VacuumPhysics.ClampPumpingSpeedLevel(PumpingSpeedLevel, Props.maxPumpingSpeedLevel));
     }
 
     private ChamberState RefreshStateCore(bool forceDirtyMesh, out Room? sealedRoom)
@@ -269,23 +298,23 @@ namespace VacuumChamber
       sealedRoom = null;
       CompPowerTrader? power = ResolvePowerComp();
       bool isPowered = power != null && power.PowerOn;
-      bool isSealedIndoors = parent != null
-        && parent.Spawned
-        && RoomSealUtility.IsCellSealedIndoors(parent.Position, parent.Map, out sealedRoom);
+      bool isSpawned = parent != null && parent.Spawned;
+      Map? map = isSpawned ? parent!.Map : null;
 
-      if (!isSealedIndoors)
+      bool isSealedIndoors = false;
+      if (isSpawned && map != null)
       {
-        sealedRoom = null;
+        // Index under the true containing room (even if unroofed/outdoors) so roof/shape changes wake this chamber.
+        isSealedIndoors = RoomSealUtility.EvaluateCellRoom(parent!.Position, map, out Room? actualRoom);
+        MapChamberRegistry.RegisterOrUpdate(map, this, actualRoom);
+        sealedRoom = isSealedIndoors ? actualRoom : null;
       }
 
       ChamberState nextState = VacuumPhysics.EvaluateState(isPowered, isSealedIndoors);
       int previousState = Interlocked.Exchange(ref currentState, (int)nextState);
-      if (previousState != (int)nextState || forceDirtyMesh)
+      if ((previousState != (int)nextState || forceDirtyMesh) && map != null)
       {
-        if (parent != null && parent.Spawned && parent.Map != null)
-        {
-          parent.DirtyMapMesh(parent.Map);
-        }
+        parent!.DirtyMapMesh(map);
       }
 
       return nextState;
@@ -308,7 +337,11 @@ namespace VacuumChamber
       return Interlocked.CompareExchange(ref powerComp, resolved, null) ?? resolved;
     }
 
-    private bool TryGetSealedRoomVacuum(out Room? sealedRoom, out float rawVacuum)
+    private bool TryGetSealedRoomStatus(
+      int targetPercent,
+      out Room? sealedRoom,
+      out float rawVacuum,
+      out bool isPressurizing)
     {
       if (parent != null
         && parent.Spawned
@@ -316,11 +349,13 @@ namespace VacuumChamber
         && sealedRoom != null)
       {
         rawVacuum = RoomSealUtility.GetRawVacuum(sealedRoom);
+        isPressurizing = VacuumPhysics.IsPressurizing(rawVacuum, targetPercent / 100f);
         return true;
       }
 
       sealedRoom = null;
       rawVacuum = 0f;
+      isPressurizing = false;
       return false;
     }
 
@@ -353,8 +388,7 @@ namespace VacuumChamber
 
     private void OpenPumpingSpeedDialog()
     {
-      bool isPressurizing = TryGetSealedRoomVacuum(out _, out float rawVacuum)
-        && VacuumPhysics.IsPressurizing(rawVacuum, TargetVacuumFraction);
+      TryGetSealedRoomStatus(TargetVacuumPercent, out _, out _, out bool isPressurizing);
 
       string titleKey = isPressurizing
         ? "VC_Dialog_PressurizationSpeedTitle"

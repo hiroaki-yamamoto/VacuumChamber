@@ -10,6 +10,8 @@ namespace VacuumChamber
   /// </summary>
   public class PlaceWorker_VacuumChamber : PlaceWorker
   {
+    private const int MaxRetainedBufferCapacity = 1024;
+
     /// <summary>
     /// Spacer-cyan highlight color used to outline the sealed indoor room targeted by the chamber.
     /// </summary>
@@ -68,8 +70,23 @@ namespace VacuumChamber
         return;
       }
 
-      List<IntVec3> buffer = drawCellBuffer ??= new List<IntVec3>();
-      buffer.Clear();
+      // Detach thread-local buffer while drawing for reentrancy safety and pre-size to avoid resizes.
+      List<IntVec3>? buffer = drawCellBuffer;
+      drawCellBuffer = null;
+      int cellCount = room.CellCount;
+      if (buffer == null)
+      {
+        buffer = new List<IntVec3>(cellCount > 0 ? cellCount : 0);
+      }
+      else
+      {
+        buffer.Clear();
+        if (buffer.Capacity < cellCount)
+        {
+          buffer.Capacity = cellCount;
+        }
+      }
+
       try
       {
         foreach (IntVec3 cell in room.Cells)
@@ -85,6 +102,10 @@ namespace VacuumChamber
       finally
       {
         buffer.Clear();
+        if (buffer.Capacity <= MaxRetainedBufferCapacity)
+        {
+          drawCellBuffer = buffer;
+        }
       }
     }
 

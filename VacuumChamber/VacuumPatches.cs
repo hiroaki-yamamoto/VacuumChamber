@@ -14,13 +14,13 @@ namespace VacuumChamber
   [HarmonyPatch]
   public static class VacuumPatches
   {
-    private static readonly MethodInfo MapGetBiomeMethod =
+    private static readonly MethodInfo? MapGetBiomeMethod =
       AccessTools.PropertyGetter(typeof(Map), nameof(Map.Biome));
 
-    private static readonly FieldInfo BiomeInVacuumField =
+    private static readonly FieldInfo? BiomeInVacuumField =
       AccessTools.Field(typeof(BiomeDef), nameof(BiomeDef.inVacuum));
 
-    private static readonly MethodInfo IsVacuumActiveOnMapMethod =
+    private static readonly MethodInfo? IsVacuumActiveOnMapMethod =
       AccessTools.Method(typeof(VacuumPatches), nameof(IsVacuumActiveOnMap));
 
     /// <summary>
@@ -47,6 +47,17 @@ namespace VacuumChamber
       IEnumerable<CodeInstruction> instructions,
       MethodBase original)
     {
+      if (MapGetBiomeMethod == null || BiomeInVacuumField == null || IsVacuumActiveOnMapMethod == null)
+      {
+        Log.Warning($"[VacuumChamber] Skipping transpiler for {original.DeclaringType?.FullName}.{original.Name}: required IL target metadata could not be resolved.");
+        foreach (CodeInstruction instruction in instructions)
+        {
+          yield return instruction;
+        }
+
+        yield break;
+      }
+
       using IEnumerator<CodeInstruction> enumerator = instructions.GetEnumerator();
       if (!enumerator.MoveNext())
       {
@@ -68,6 +79,16 @@ namespace VacuumChamber
           CodeInstruction call = new CodeInstruction(OpCodes.Call, IsVacuumActiveOnMapMethod);
           call.labels.AddRange(previous.labels);
           call.blocks.AddRange(previous.blocks);
+          if (current.labels.Count > 0)
+          {
+            call.labels.AddRange(current.labels);
+          }
+
+          if (current.blocks.Count > 0)
+          {
+            call.blocks.AddRange(current.blocks);
+          }
+
           yield return call;
           replacements++;
           hasPending = false;
@@ -190,11 +211,7 @@ namespace VacuumChamber
         return;
       }
 
-      if (RoomSealUtility.GetRawVacuum(__instance) > 0f)
-      {
-        __instance.Vacuum = 0f;
-      }
-
+      RoomSealUtility.VentRoom(__instance);
       __result = 0f;
     }
 
@@ -209,7 +226,7 @@ namespace VacuumChamber
       }
 
       NotifyPlanetaryRoomIfUnsealed(__instance, map);
-      RefreshChambersOnMap(map);
+      MapChamberRegistry.RefreshForRoofChanged(map, __instance);
     }
 
     [HarmonyPostfix]
@@ -227,18 +244,28 @@ namespace VacuumChamber
         NotifyPlanetaryRoomIfUnsealed(__instance, map);
       }
 
-      RefreshChambersOnMap(map);
+      MapChamberRegistry.RefreshForRoomShapeChanged(map, __instance);
     }
 
     private static float ComputeDoorwayAverageVacuum(Room doorway)
     {
+      List<Region>? regions = doorway.Regions;
+      if (regions == null || regions.Count == 0)
+      {
+        return 0f;
+      }
+
       float sum = 0f;
       int adjacentCount = 0;
-      List<Region> regions = doorway.Regions;
       for (int i = 0; i < regions.Count; i++)
       {
         Region region = regions[i];
-        List<RegionLink> links = region.links;
+        List<RegionLink>? links = region.links;
+        if (links == null)
+        {
+          continue;
+        }
+
         for (int j = 0; j < links.Count; j++)
         {
           Region? other = links[j].GetOtherRegion(region);
@@ -263,40 +290,6 @@ namespace VacuumChamber
       if (map.Biome is { inVacuum: false } && !RoomSealUtility.IsRoomSealedIndoors(room))
       {
         MapComponent_VacuumTracker.GetTracker(map)?.NotifyRoomUnsealed(room);
-      }
-    }
-
-    /// <summary>
-    /// Refreshes all Vacuum Chambers (freestanding, wall-mounted, and floor-mounted) on <paramref name="map"/>
-    /// in O(C) time with zero allocations, avoiding O(T_room) room-contents enumeration and runtime
-    /// <see cref="DefDatabase{T}"/> lookups.
-    /// </summary>
-    private static void RefreshChambersOnMap(Map map)
-    {
-      if (map.listerThings == null)
-      {
-        return;
-      }
-
-      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_VacuumChamber);
-      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_WallVacuumChamber);
-      RefreshChambersOfDef(map, VacuumChamberDefOf.VC_FloorVacuumChamber);
-    }
-
-    private static void RefreshChambersOfDef(Map map, ThingDef? chamberDef)
-    {
-      if (chamberDef == null)
-      {
-        return;
-      }
-
-      List<Thing> chambers = map.listerThings.ThingsOfDef(chamberDef);
-      for (int i = 0; i < chambers.Count; i++)
-      {
-        if (chambers[i] is Building_VacuumChamber chamber)
-        {
-          chamber.ChamberComp?.RefreshState();
-        }
       }
     }
   }

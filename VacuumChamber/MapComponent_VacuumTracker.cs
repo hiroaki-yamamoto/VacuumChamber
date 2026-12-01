@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Verse;
 
@@ -11,17 +12,22 @@ namespace VacuumChamber
   public class MapComponent_VacuumTracker : MapComponent
   {
     private const int SweepIntervalTicks = 250;
+    private const int InitialRoomCapacity = 4;
 
     private static readonly ConditionalWeakTable<Map, MapComponent_VacuumTracker> MapTrackers =
       new ConditionalWeakTable<Map, MapComponent_VacuumTracker>();
 
-    private readonly object syncLock = new object();
-    private readonly HashSet<Room> trackedRooms = new HashSet<Room>();
+    // Fine-grained concurrent set for lock-free steady-state reads and allocation-free sweeps.
+    private readonly ConcurrentDictionary<Room, byte> trackedRooms =
+      new ConcurrentDictionary<Room, byte>(Environment.ProcessorCount, InitialRoomCapacity);
 
-    private volatile bool hasActiveVacuum;
+    // Guards save/load staging buffers only (never held during RimWorld room/component mutations).
+    private readonly object scribeSync = new object();
+
+    private int activeRoomCount;
     private VacuumComponent? cachedVacuumComponent;
 
-    // Save/load backing buffers for planetary room vacuum levels.
+    // Save/load staging buffers for planetary room vacuum levels.
     private List<IntVec3> savedRoomCells = new List<IntVec3>();
     private List<float> savedRoomVacuums = new List<float>();
 
@@ -68,6 +74,7 @@ namespace VacuumChamber
 
     /// <summary>
     /// Returns <c>true</c> if <paramref name="map"/> currently tracks at least one depressurized planetary room.
+    /// Executes in lock-free O(1) time.
     /// </summary>
     /// <param name="map">Target map.</param>
     /// <returns><c>true</c> when planetary vacuum tracking is active on <paramref name="map"/>.</returns>
@@ -75,53 +82,51 @@ namespace VacuumChamber
     {
       return map != null
         && MapTrackers.TryGetValue(map, out MapComponent_VacuumTracker? tracker)
-        && tracker.hasActiveVacuum;
+        && Volatile.Read(ref tracker.activeRoomCount) > 0;
     }
 
     /// <summary>
     /// Registers a sealed indoor room on a planetary map as containing vacuum.
+    /// Uses a lock-free O(1) fast path when the room is already tracked.
     /// </summary>
     /// <param name="room">Room to track.</param>
     public void RegisterRoom(Room? room)
     {
-      if (!IsPlanetaryMap || !RoomSealUtility.IsRoomSealedIndoors(room) || room == null)
+      if (room == null || !IsPlanetaryMap || !RoomSealUtility.IsRoomSealedIndoors(room))
       {
         return;
       }
 
-      bool added;
-      lock (syncLock)
+      if (trackedRooms.ContainsKey(room))
       {
-        added = trackedRooms.Add(room);
-        hasActiveVacuum = trackedRooms.Count > 0;
+        return;
       }
 
-      if (added)
+      if (trackedRooms.TryAdd(room, 0))
       {
+        Interlocked.Increment(ref activeRoomCount);
         DirtyVacuumComponent();
       }
     }
 
     /// <summary>
     /// Removes a planetary room from vacuum tracking and marks the map's vacuum component dirty if removed.
+    /// Uses a lock-free O(1) fast path when no rooms are tracked or the room is not registered.
     /// </summary>
     /// <param name="room">Room to remove from tracking.</param>
     public void UnregisterRoom(Room? room)
     {
-      if (room == null || !IsPlanetaryMap)
+      if (room == null
+        || !IsPlanetaryMap
+        || Volatile.Read(ref activeRoomCount) == 0
+        || !trackedRooms.ContainsKey(room))
       {
         return;
       }
 
-      bool removed;
-      lock (syncLock)
+      if (trackedRooms.TryRemove(room, out _))
       {
-        removed = trackedRooms.Remove(room);
-        hasActiveVacuum = trackedRooms.Count > 0;
-      }
-
-      if (removed)
-      {
+        Interlocked.Decrement(ref activeRoomCount);
         DirtyVacuumComponent();
       }
     }
@@ -137,11 +142,7 @@ namespace VacuumChamber
         return;
       }
 
-      if (!room.Dereferenced && RoomSealUtility.GetRawVacuum(room) > 0f)
-      {
-        room.Vacuum = 0f;
-      }
-
+      RoomSealUtility.VentRoom(room);
       UnregisterRoom(room);
     }
 
@@ -151,60 +152,35 @@ namespace VacuumChamber
       base.MapComponentTick();
 
       if (!IsPlanetaryMap
-        || !hasActiveVacuum
+        || Volatile.Read(ref activeRoomCount) == 0
         || !map.IsHashIntervalTick(SweepIntervalTicks))
       {
         return;
       }
 
-      List<Room>? removedRooms = null;
-      lock (syncLock)
+      bool removedAny = false;
+      foreach (KeyValuePair<Room, byte> entry in trackedRooms)
       {
-        if (trackedRooms.Count == 0)
+        Room room = entry.Key;
+        if (!room.Dereferenced
+          && RoomSealUtility.IsRoomSealedIndoors(room)
+          && RoomSealUtility.GetRawVacuum(room) > 0f)
         {
-          hasActiveVacuum = false;
-          return;
+          continue;
         }
 
-        // Collect invalid rooms only when detected (zero allocations on steady-state sweeps).
-        foreach (Room room in trackedRooms)
+        if (trackedRooms.TryRemove(room, out _))
         {
-          if (room.Dereferenced
-            || !RoomSealUtility.IsRoomSealedIndoors(room)
-            || RoomSealUtility.GetRawVacuum(room) <= 0f)
-          {
-            removedRooms ??= new List<Room>();
-            removedRooms.Add(room);
-          }
-        }
-
-        if (removedRooms != null)
-        {
-          for (int i = 0; i < removedRooms.Count; i++)
-          {
-            trackedRooms.Remove(removedRooms[i]);
-          }
-
-          hasActiveVacuum = trackedRooms.Count > 0;
+          Interlocked.Decrement(ref activeRoomCount);
+          removedAny = true;
+          RoomSealUtility.VentRoom(room);
         }
       }
 
-      if (removedRooms == null)
+      if (removedAny)
       {
-        return;
+        DirtyVacuumComponent();
       }
-
-      // Vent rooms and dirty RimWorld components strictly outside syncLock to avoid lock-order hazards.
-      for (int i = 0; i < removedRooms.Count; i++)
-      {
-        Room invalid = removedRooms[i];
-        if (!invalid.Dereferenced && RoomSealUtility.GetRawVacuum(invalid) > 0f)
-        {
-          invalid.Vacuum = 0f;
-        }
-      }
-
-      DirtyVacuumComponent();
     }
 
     /// <inheritdoc />
@@ -212,17 +188,18 @@ namespace VacuumChamber
     {
       base.ExposeData();
 
-      if (Scribe.mode == LoadSaveMode.Saving)
+      lock (scribeSync)
       {
-        lock (syncLock)
+        if (Scribe.mode == LoadSaveMode.Saving)
         {
           savedRoomCells.Clear();
           savedRoomVacuums.Clear();
 
-          if (IsPlanetaryMap)
+          if (IsPlanetaryMap && Volatile.Read(ref activeRoomCount) > 0)
           {
-            foreach (Room room in trackedRooms)
+            foreach (KeyValuePair<Room, byte> entry in trackedRooms)
             {
+              Room room = entry.Key;
               if (room.Dereferenced || !RoomSealUtility.IsRoomSealedIndoors(room))
               {
                 continue;
@@ -243,17 +220,20 @@ namespace VacuumChamber
             }
           }
         }
-      }
 
-      Scribe_Collections.Look(ref savedRoomCells, "savedRoomCells", LookMode.Value);
-      Scribe_Collections.Look(ref savedRoomVacuums, "savedRoomVacuums", LookMode.Value);
+        Scribe_Collections.Look(ref savedRoomCells, "savedRoomCells", LookMode.Value);
+        Scribe_Collections.Look(ref savedRoomVacuums, "savedRoomVacuums", LookMode.Value);
 
-      if (Scribe.mode == LoadSaveMode.LoadingVars)
-      {
-        lock (syncLock)
+        if (Scribe.mode == LoadSaveMode.LoadingVars)
         {
           savedRoomCells ??= new List<IntVec3>();
           savedRoomVacuums ??= new List<float>();
+        }
+        else if (Scribe.mode == LoadSaveMode.Saving)
+        {
+          // Release staged save entries immediately after serialization completes.
+          savedRoomCells.Clear();
+          savedRoomVacuums.Clear();
         }
       }
     }
@@ -271,7 +251,7 @@ namespace VacuumChamber
 
       List<IntVec3> cellsToRestore;
       List<float> vacuumsToRestore;
-      lock (syncLock)
+      lock (scribeSync)
       {
         if (savedRoomCells.Count == 0 || savedRoomCells.Count != savedRoomVacuums.Count)
         {
@@ -290,15 +270,14 @@ namespace VacuumChamber
       {
         IntVec3 cell = cellsToRestore[i];
         float vacuum = vacuumsToRestore[i];
-        if (!cell.InBounds(map) || !float.IsFinite(vacuum) || vacuum <= 0f)
+        if (!cell.InBounds(map))
         {
           continue;
         }
 
         Room? room = cell.GetRoom(map);
-        if (RoomSealUtility.IsRoomSealedIndoors(room) && room != null)
+        if (RoomSealUtility.TryRestoreRoomVacuum(room, vacuum))
         {
-          room.Vacuum = vacuum;
           RegisterRoom(room);
         }
       }
@@ -308,25 +287,29 @@ namespace VacuumChamber
     public override void MapRemoved()
     {
       base.MapRemoved();
-      lock (syncLock)
+
+      // Remove entries via TryRemove to preserve exact 1-to-1 accounting on activeRoomCount.
+      foreach (KeyValuePair<Room, byte> entry in trackedRooms)
       {
-        trackedRooms.Clear();
-        savedRoomCells.Clear();
-        savedRoomVacuums.Clear();
-        hasActiveVacuum = false;
+        if (trackedRooms.TryRemove(entry.Key, out _))
+        {
+          Interlocked.Decrement(ref activeRoomCount);
+        }
       }
 
+      ClearSavedBuffers();
       Volatile.Write(ref cachedVacuumComponent, null);
 
       if (map != null)
       {
+        MapChamberRegistry.ClearMap(map);
         MapTrackers.Remove(map);
       }
     }
 
     private void ClearSavedBuffers()
     {
-      lock (syncLock)
+      lock (scribeSync)
       {
         savedRoomCells.Clear();
         savedRoomVacuums.Clear();

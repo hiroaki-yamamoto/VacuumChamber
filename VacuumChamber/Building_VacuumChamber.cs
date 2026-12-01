@@ -72,8 +72,8 @@ namespace VacuumChamber
           return snapshot;
         }
 
-        Shader shader = ShaderTypeDefOf.CutoutComplex.Shader;
         GraphicData? graphicData = def.graphicData;
+        Shader shader = graphicData?.shaderType?.Shader ?? ShaderTypeDefOf.CutoutComplex.Shader;
         Vector2 drawSize = graphicData != null ? graphicData.drawSize : Vector2.one;
 
         StateGraphicSet updated = new StateGraphicSet(
@@ -89,7 +89,7 @@ namespace VacuumChamber
     }
 
     /// <summary>
-    /// Immutable snapshot of state graphics for a specific (<see cref="ColorOne"/>, <see cref="ColorTwo"/>) pair,
+    /// Immutable snapshot of state graphics for a specific (<c>colorOne</c>, <c>colorTwo</c>) pair,
     /// allowing atomic lock-free reads from <see cref="Graphic"/>.
     /// </summary>
     private sealed class StateGraphicSet

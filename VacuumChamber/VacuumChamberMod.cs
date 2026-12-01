@@ -5,6 +5,7 @@ namespace VacuumChamber
 {
   /// <summary>
   /// Mod entry point that applies Harmony patches for Vacuum Chamber on RimWorld startup.
+  /// Targets <see cref="VacuumPatches"/> directly instead of scanning all assembly types via reflection.
   /// </summary>
   [StaticConstructorOnStartup]
   public static class VacuumChamberMod
@@ -14,7 +15,7 @@ namespace VacuumChamber
     static VacuumChamberMod()
     {
       Harmony harmony = new Harmony(HarmonyId);
-      harmony.PatchAll(typeof(VacuumChamberMod).Assembly);
+      harmony.CreateClassProcessor(typeof(VacuumPatches)).Patch();
     }
   }
 }

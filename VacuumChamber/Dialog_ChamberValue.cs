@@ -35,6 +35,7 @@ namespace VacuumChamber
 
     private int currentValue;
     private string editBuffer;
+    private int committed;
 
     /// <inheritdoc />
     public override Vector2 InitialSize => new Vector2(WindowWidth, WindowHeight);
@@ -84,79 +85,19 @@ namespace VacuumChamber
     {
       TextAnchor prevAnchor = Text.Anchor;
       GameFont prevFont = Text.Font;
+      Color prevColor = GUI.color;
 
       try
       {
-        Text.Font = GameFont.Medium;
-        Text.Anchor = TextAnchor.UpperLeft;
-        Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, TitleHeight), title);
-
-        Text.Font = GameFont.Small;
-        if (summaryFormatter != null)
-        {
-          GUI.color = ColoredText.SubtleGrayColor;
-          Widgets.Label(
-            new Rect(inRect.x, inRect.y + SummaryOffsetY, inRect.width, SummaryHeight),
-            summaryFormatter(GetEffectiveValue()));
-          GUI.color = Color.white;
-        }
-
-        float rowY = inRect.y + InputRowOffsetY;
-        float unitWidth = string.IsNullOrEmpty(unitSuffix) ? 0f : UnitLabelWidth;
-        float inputWidth = inRect.width - (StepButtonWidth * 2f) - (ControlGap * 2f) - unitWidth;
-
-        Rect minusRect = new Rect(inRect.x, rowY, StepButtonWidth, RowHeight);
-        Rect inputRect = new Rect(minusRect.xMax + ControlGap, rowY, inputWidth, RowHeight);
-        Rect unitRect = new Rect(
-          inputRect.xMax + UnitLabelPadding,
-          rowY,
-          Math.Max(0f, unitWidth - UnitLabelPadding),
-          RowHeight);
-        Rect plusRect = new Rect(inRect.xMax - StepButtonWidth, rowY, StepButtonWidth, RowHeight);
-
-        int step = Event.current?.shift == true ? shiftStep : 1;
-
-        if (Widgets.ButtonText(minusRect, "-"))
-        {
-          SoundDefOf.Click.PlayOneShotOnCamera();
-          AdjustValue(-step);
-        }
-
-        DrawNumericInput(inputRect);
-
-        if (!string.IsNullOrEmpty(unitSuffix))
-        {
-          Text.Anchor = TextAnchor.MiddleLeft;
-          Widgets.Label(unitRect, unitSuffix);
-          Text.Anchor = TextAnchor.UpperLeft;
-        }
-
-        if (Widgets.ButtonText(plusRect, "+"))
-        {
-          SoundDefOf.Click.PlayOneShotOnCamera();
-          AdjustValue(step);
-        }
-
-        float footerY = inRect.yMax - RowHeight;
-        Rect cancelRect = new Rect(inRect.x, footerY, FooterButtonWidth, RowHeight);
-        Rect confirmRect = new Rect(inRect.xMax - FooterButtonWidth, footerY, FooterButtonWidth, RowHeight);
-
-        if (Widgets.ButtonText(cancelRect, "VC_Dialog_Cancel".Translate()))
-        {
-          Close();
-          return;
-        }
-
-        if (Widgets.ButtonText(confirmRect, "VC_Dialog_Confirm".Translate()))
-        {
-          CommitAndClose();
-        }
+        DrawHeader(inRect);
+        DrawInputRow(inRect);
+        DrawFooter(inRect);
       }
       finally
       {
         Text.Font = prevFont;
         Text.Anchor = prevAnchor;
-        GUI.color = Color.white;
+        GUI.color = prevColor;
       }
     }
 
@@ -165,6 +106,80 @@ namespace VacuumChamber
     {
       CommitAndClose();
       Event.current?.Use();
+    }
+
+    private void DrawHeader(Rect inRect)
+    {
+      Text.Font = GameFont.Medium;
+      Text.Anchor = TextAnchor.UpperLeft;
+      Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, TitleHeight), title);
+
+      Text.Font = GameFont.Small;
+      if (summaryFormatter != null)
+      {
+        GUI.color = ColoredText.SubtleGrayColor;
+        Widgets.Label(
+          new Rect(inRect.x, inRect.y + SummaryOffsetY, inRect.width, SummaryHeight),
+          summaryFormatter(GetEffectiveValue()));
+        GUI.color = Color.white;
+      }
+    }
+
+    private void DrawInputRow(Rect inRect)
+    {
+      float rowY = inRect.y + InputRowOffsetY;
+      float unitWidth = string.IsNullOrEmpty(unitSuffix) ? 0f : UnitLabelWidth;
+      float inputWidth = inRect.width - (StepButtonWidth * 2f) - (ControlGap * 2f) - unitWidth;
+
+      Rect minusRect = new Rect(inRect.x, rowY, StepButtonWidth, RowHeight);
+      Rect inputRect = new Rect(minusRect.xMax + ControlGap, rowY, inputWidth, RowHeight);
+      Rect unitRect = new Rect(
+        inputRect.xMax + UnitLabelPadding,
+        rowY,
+        Math.Max(0f, unitWidth - UnitLabelPadding),
+        RowHeight);
+      Rect plusRect = new Rect(inRect.xMax - StepButtonWidth, rowY, StepButtonWidth, RowHeight);
+
+      int step = Event.current?.shift == true ? shiftStep : 1;
+
+      if (Widgets.ButtonText(minusRect, "-"))
+      {
+        SoundDefOf.Click.PlayOneShotOnCamera();
+        AdjustValue(-step);
+      }
+
+      DrawNumericInput(inputRect);
+
+      if (!string.IsNullOrEmpty(unitSuffix))
+      {
+        Text.Anchor = TextAnchor.MiddleLeft;
+        Widgets.Label(unitRect, unitSuffix);
+        Text.Anchor = TextAnchor.UpperLeft;
+      }
+
+      if (Widgets.ButtonText(plusRect, "+"))
+      {
+        SoundDefOf.Click.PlayOneShotOnCamera();
+        AdjustValue(step);
+      }
+    }
+
+    private void DrawFooter(Rect inRect)
+    {
+      float footerY = inRect.yMax - RowHeight;
+      Rect cancelRect = new Rect(inRect.x, footerY, FooterButtonWidth, RowHeight);
+      Rect confirmRect = new Rect(inRect.xMax - FooterButtonWidth, footerY, FooterButtonWidth, RowHeight);
+
+      if (Widgets.ButtonText(cancelRect, "VC_Dialog_Cancel".Translate()))
+      {
+        Close();
+        return;
+      }
+
+      if (Widgets.ButtonText(confirmRect, "VC_Dialog_Confirm".Translate()))
+      {
+        CommitAndClose();
+      }
     }
 
     private void DrawNumericInput(Rect inputRect)
@@ -185,8 +200,13 @@ namespace VacuumChamber
       {
         lock (syncLock)
         {
-          currentValue = valueCopy;
-          editBuffer = bufferCopy;
+          // Only commit if no concurrent adjustment modified the state while TextFieldNumeric ran.
+          if (currentValue == originalValue
+            && string.Equals(editBuffer, originalBuffer, StringComparison.Ordinal))
+          {
+            currentValue = valueCopy;
+            editBuffer = bufferCopy;
+          }
         }
       }
     }
@@ -211,6 +231,11 @@ namespace VacuumChamber
 
     private void CommitAndClose()
     {
+      if (Interlocked.Exchange(ref committed, 1) != 0)
+      {
+        return;
+      }
+
       int finalValue = GetEffectiveValue();
       onConfirm(finalValue);
       Close();

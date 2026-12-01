@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace VacuumChamber
 {
   /// <summary>
@@ -119,8 +121,9 @@ namespace VacuumChamber
     }
 
     /// <summary>
-    /// Parses an integer from <paramref name="text"/>, falling back to <paramref name="fallbackValue"/>
-    /// on parse failure, and clamps the result to [<paramref name="minValue"/>, <paramref name="maxValue"/>].
+    /// Parses an integer from <paramref name="text"/> using invariant culture, falling back to
+    /// <paramref name="fallbackValue"/> on parse failure, and clamps the result to
+    /// [<paramref name="minValue"/>, <paramref name="maxValue"/>].
     /// </summary>
     /// <param name="text">Candidate numeric text.</param>
     /// <param name="fallbackValue">Fallback value used when parsing fails.</param>
@@ -134,7 +137,13 @@ namespace VacuumChamber
       int maxValue)
     {
       int effectiveMax = Math.Max(minValue, maxValue);
-      int candidate = int.TryParse(text, out int parsed) ? parsed : fallbackValue;
+      int candidate = int.TryParse(
+        text,
+        NumberStyles.Integer,
+        CultureInfo.InvariantCulture,
+        out int parsed)
+        ? parsed
+        : fallbackValue;
       return Math.Clamp(candidate, minValue, effectiveMax);
     }
 
@@ -198,7 +207,7 @@ namespace VacuumChamber
     /// <param name="deltaHours">Time step in in-game hours (defaults to 0.1 h per TickRare).</param>
     /// <param name="ceilingHeightMeters">Ceiling height in meters (defaults to 2.5 m).</param>
     /// <param name="speedPerLevel">Volumetric flow rate per level in m³/h (defaults to 100 m³/h).</param>
-    /// <returns>Updated vacuum fraction clamped to <paramref name="targetVacuum"/>.</returns>
+    /// <returns>Updated vacuum fraction in [0, 1], clamped to <paramref name="targetVacuum"/>.</returns>
     public static float ComputeNextVacuum(
       float currentVacuum,
       float targetVacuum,
@@ -214,7 +223,8 @@ namespace VacuumChamber
       }
 
       float clampedTarget = Math.Clamp(targetVacuum, 0f, 1f);
-      double clampedCurrent = Math.Clamp((double)currentVacuum, 0.0, 1.0);
+      float clampedCurrentFloat = Math.Clamp(currentVacuum, 0f, 1f);
+      double clampedCurrent = clampedCurrentFloat;
       if (roomCellCount <= 0
         || pumpingSpeedLevel <= 0
         || !float.IsFinite(deltaHours)
@@ -225,7 +235,7 @@ namespace VacuumChamber
         || speedPerLevel <= 0f
         || clampedCurrent == clampedTarget)
       {
-        return currentVacuum;
+        return clampedCurrentFloat;
       }
 
       double volumeM3 = ComputeRoomVolumeM3(roomCellCount, ceilingHeightMeters);

@@ -56,6 +56,7 @@ public class VacuumPhysicsTests
   public void TestParseClampedInt()
   {
     Assert.AreEqual(42, VacuumPhysics.ParseClampedInt("42", 10, 0, 100), "Valid integer in range");
+    Assert.AreEqual(42, VacuumPhysics.ParseClampedInt("  42  ", 10, 0, 100), "Whitespace-padded integer parses cleanly");
     Assert.AreEqual(0, VacuumPhysics.ParseClampedInt("-25", 10, 0, 100), "Below min clamps to min");
     Assert.AreEqual(100, VacuumPhysics.ParseClampedInt("250", 10, 0, 100), "Above max clamps to max");
     Assert.AreEqual(10, VacuumPhysics.ParseClampedInt("abc", 10, 0, 100), "Invalid text uses fallback");
@@ -161,6 +162,11 @@ public class VacuumPhysicsTests
     // Extreme decay underflow: 1-tile room (2.5 m³), Lv 50 (5000 m³/h), dt = 10 h -> exp(-20000) == 0
     Assert.AreEqual(0.75f, VacuumPhysics.ComputeNextVacuum(0f, 0.75f, 1, 50, deltaHours: 10f), "Extreme depressurization clamps to target");
     Assert.AreEqual(0.25f, VacuumPhysics.ComputeNextVacuum(1f, 0.25f, 1, 50, deltaHours: 10f), "Extreme pressurization clamps to target");
+
+    // Out-of-range currentVacuum is always clamped to [0, 1] even on early returns.
+    Assert.AreEqual(0f, VacuumPhysics.ComputeNextVacuum(-0.5f, 0f, 20, 1), "Negative currentVacuum clamps to 0 when equal to target");
+    Assert.AreEqual(1f, VacuumPhysics.ComputeNextVacuum(1.5f, 1f, 20, 1), "Above-1 currentVacuum clamps to 1 when equal to target");
+    Assert.AreEqual(1f, VacuumPhysics.ComputeNextVacuum(1.5f, 0.5f, roomCellCount: 0, pumpingSpeedLevel: 1), "Out-of-range currentVacuum clamps on invalid roomCellCount");
   }
 
   [TestMethod]
