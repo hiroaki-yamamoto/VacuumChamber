@@ -3,9 +3,12 @@
 
   <!-- Gizmos -->
   <VC_SetVacuumLevel_Label>目標真空度: {0}%</VC_SetVacuumLevel_Label>
+  <VC_SetVacuumLevel_MixedLabel>目標真空度: -</VC_SetVacuumLevel_MixedLabel>
   <VC_SetVacuumLevel_Desc>開啟視窗以設定此裝置的目標真空度 (0% 至 100%)。低於目標時進行減壓，高於目標時進行加壓。</VC_SetVacuumLevel_Desc>
   <VC_SetPumpingSpeed_Label>抽氣速度: Lv {0}</VC_SetPumpingSpeed_Label>
+  <VC_SetPumpingSpeed_MixedLabel>抽氣速度: -</VC_SetPumpingSpeed_MixedLabel>
   <VC_SetPressurizationSpeed_Label>加壓速度: Lv {0}</VC_SetPressurizationSpeed_Label>
+  <VC_SetPressurizationSpeed_MixedLabel>加壓速度: -</VC_SetPressurizationSpeed_MixedLabel>
   <VC_SetPumpingSpeed_Desc>開啟視窗以設定抽氣速度等級 (1 至 50)；當目前真空度高於目標值時，此等級將作為加壓速度等級使用。每級增加 100 m³/h 速率並消耗 250 W 電力。</VC_SetPumpingSpeed_Desc>
 
   <!-- Dialog -->
@@ -14,6 +17,7 @@
   <VC_Dialog_PressurizationSpeedTitle>設定加壓速度等級</VC_Dialog_PressurizationSpeedTitle>
   <VC_Dialog_TargetSummary>目標室內真空度: {0}%</VC_Dialog_TargetSummary>
   <VC_Dialog_SpeedSummary>速率: {0} m³/h ({1} W)</VC_Dialog_SpeedSummary>
+  <VC_Dialog_MixedValues>目前設定: 個別數值不一致</VC_Dialog_MixedValues>
   <VC_Dialog_Confirm>確認</VC_Dialog_Confirm>
   <VC_Dialog_Cancel>取消</VC_Dialog_Cancel>
 

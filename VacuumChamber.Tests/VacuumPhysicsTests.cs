@@ -63,6 +63,33 @@ public class VacuumPhysicsTests
     Assert.AreEqual(50, VacuumPhysics.ParseClampedInt(null, 99, 1, 50), "Null text clamps fallback to max");
     Assert.AreEqual(1, VacuumPhysics.ParseClampedInt("", -5, 1, 50), "Empty text clamps fallback to min");
     Assert.AreEqual(5, VacuumPhysics.ParseClampedInt("10", 10, 5, 2), "Inverted bounds clamp to minValue");
+
+    Assert.IsTrue(VacuumPhysics.TryParseClampedInt("75", 0, 100, out int parsedValid));
+    Assert.AreEqual(75, parsedValid);
+    Assert.IsFalse(VacuumPhysics.TryParseClampedInt("", 0, 100, out _), "Blank text fails TryParseClampedInt");
+    Assert.IsFalse(VacuumPhysics.TryParseClampedInt("   ", 0, 100, out _), "Whitespace fails TryParseClampedInt");
+    Assert.IsFalse(VacuumPhysics.TryParseClampedInt(null, 0, 100, out _), "Null fails TryParseClampedInt");
+  }
+
+  [TestMethod]
+  public void TestStepValueAndTryGetUniformValue()
+  {
+    Assert.AreEqual(60, VacuumPhysics.StepValue("50", 0, 10, 0, 100), "Step from valid string");
+    Assert.AreEqual(1, VacuumPhysics.StepValue("", 0, 1, 0, 100), "Step from blank uses fallback");
+    Assert.AreEqual(50, VacuumPhysics.StepValue("48", 1, 5, 1, 50), "Step clamps to maxValue");
+    Assert.AreEqual(1, VacuumPhysics.StepValue("2", 1, -5, 1, 50), "Step clamps to minValue");
+    Assert.AreEqual(100, VacuumPhysics.StepValue("100", 0, int.MaxValue, 0, 100), "Large delta does not overflow");
+
+    Assert.IsFalse(VacuumPhysics.TryGetUniformValue(null, out _), "Null sequence is not uniform");
+    Assert.IsFalse(VacuumPhysics.TryGetUniformValue(Array.Empty<int>(), out _), "Empty sequence is not uniform");
+
+    Assert.IsTrue(VacuumPhysics.TryGetUniformValue(new[] { 40 }, out int singleVal));
+    Assert.AreEqual(40, singleVal, "Single item is uniform");
+
+    Assert.IsTrue(VacuumPhysics.TryGetUniformValue(new[] { 25, 25, 25 }, out int multiUniform));
+    Assert.AreEqual(25, multiUniform, "Identical items across multiple chambers are uniform");
+
+    Assert.IsFalse(VacuumPhysics.TryGetUniformValue(new[] { 25, 50, 25 }, out _), "Differing items are not uniform");
   }
 
   [TestMethod]

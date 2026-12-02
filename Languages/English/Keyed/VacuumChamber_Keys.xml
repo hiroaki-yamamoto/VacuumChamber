@@ -3,9 +3,12 @@
 
   <!-- Gizmos -->
   <VC_SetVacuumLevel_Label>Target vacuum: {0}%</VC_SetVacuumLevel_Label>
+  <VC_SetVacuumLevel_MixedLabel>Target vacuum: -</VC_SetVacuumLevel_MixedLabel>
   <VC_SetVacuumLevel_Desc>Open a dialog to set the target vacuum level (0% to 100%) for this chamber. Depressurizes when current vacuum is below the target, and pressurizes when above it.</VC_SetVacuumLevel_Desc>
   <VC_SetPumpingSpeed_Label>Pumping speed: Lv {0}</VC_SetPumpingSpeed_Label>
+  <VC_SetPumpingSpeed_MixedLabel>Pumping speed: -</VC_SetPumpingSpeed_MixedLabel>
   <VC_SetPressurizationSpeed_Label>Pressurization speed: Lv {0}</VC_SetPressurizationSpeed_Label>
+  <VC_SetPressurizationSpeed_MixedLabel>Pressurization speed: -</VC_SetPressurizationSpeed_MixedLabel>
   <VC_SetPumpingSpeed_Desc>Open a dialog to set the pumping speed level (1 to 50), which serves as the pressurization speed level when current vacuum exceeds the target. Each level adds 100 m³/h flow rate and consumes 250 W.</VC_SetPumpingSpeed_Desc>
 
   <!-- Dialog -->
@@ -14,6 +17,7 @@
   <VC_Dialog_PressurizationSpeedTitle>Set Pressurization Speed Level</VC_Dialog_PressurizationSpeedTitle>
   <VC_Dialog_TargetSummary>Target room vacuum: {0}%</VC_Dialog_TargetSummary>
   <VC_Dialog_SpeedSummary>Rate: {0} m³/h ({1} W)</VC_Dialog_SpeedSummary>
+  <VC_Dialog_MixedValues>Current settings: Values differ</VC_Dialog_MixedValues>
   <VC_Dialog_Confirm>Confirm</VC_Dialog_Confirm>
   <VC_Dialog_Cancel>Cancel</VC_Dialog_Cancel>
 

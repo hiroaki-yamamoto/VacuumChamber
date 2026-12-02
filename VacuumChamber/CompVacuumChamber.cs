@@ -15,22 +15,10 @@ namespace VacuumChamber
     private const float RareTickDeltaHours = (float)GenTicks.TickRareInterval / GenDate.TicksPerHour;
     private const int InspectStringInitialCapacity = 192;
 
-    private readonly Action openTargetVacuumDialogAction;
-    private readonly Action openPumpingSpeedDialogAction;
-
     private int targetVacuumPercent = VacuumPhysics.MinVacuumPercent;
     private int pumpingSpeedLevel = VacuumPhysics.MinPumpingSpeedLevel;
     private int currentState = (int)ChamberState.Unpowered;
     private CompPowerTrader? powerComp;
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="CompVacuumChamber"/> and caches dialog action delegates.
-    /// </summary>
-    public CompVacuumChamber()
-    {
-      openTargetVacuumDialogAction = OpenTargetVacuumDialog;
-      openPumpingSpeedDialogAction = OpenPumpingSpeedDialog;
-    }
 
     /// <summary>Gets the XML configuration properties for this chamber.</summary>
     public CompProperties_VacuumChamber Props => (CompProperties_VacuumChamber)props;
@@ -46,6 +34,16 @@ namespace VacuumChamber
 
     /// <summary>Gets the target vacuum as a normalized fraction in [0.0, 1.0].</summary>
     public float TargetVacuumFraction => TargetVacuumPercent / 100f;
+
+    /// <summary>Gets whether this chamber is currently inside a sealed room above target vacuum.</summary>
+    public bool IsCurrentlyPressurizing
+    {
+      get
+      {
+        TryGetSealedRoomStatus(TargetVacuumPercent, out _, out _, out bool isPressurizing);
+        return isPressurizing;
+      }
+    }
 
     /// <inheritdoc />
     public override void Initialize(CompProperties props)
@@ -149,6 +147,30 @@ namespace VacuumChamber
     }
 
     /// <summary>
+    /// Sets the target vacuum percentage (clamped to [0, 100]) in a thread-safe manner.
+    /// </summary>
+    /// <param name="value">Requested target vacuum percentage.</param>
+    public void SetTargetVacuumPercent(int value)
+    {
+      Volatile.Write(
+        ref targetVacuumPercent,
+        VacuumPhysics.ClampTargetVacuumPercent(value));
+    }
+
+    /// <summary>
+    /// Sets the pumping/pressurization speed level (clamped to [1, maxPumpingSpeedLevel])
+    /// and immediately updates power consumption.
+    /// </summary>
+    /// <param name="level">Requested pumping speed level.</param>
+    public void SetPumpingSpeedLevel(int level)
+    {
+      Volatile.Write(
+        ref pumpingSpeedLevel,
+        VacuumPhysics.ClampPumpingSpeedLevel(level, Props.maxPumpingSpeedLevel));
+      UpdatePowerConsumption();
+    }
+
+    /// <summary>
     /// Updates <see cref="CompPowerTrader.PowerOutput"/> to match the active pumping speed level.
     /// </summary>
     public void UpdatePowerConsumption()
@@ -184,29 +206,21 @@ namespace VacuumChamber
 
       int targetPercent = TargetVacuumPercent;
       int speedLevel = PumpingSpeedLevel;
-
-      yield return new Command_Action
-      {
-        defaultLabel = "VC_SetVacuumLevel_Label".Translate(targetPercent),
-        defaultDesc = "VC_SetVacuumLevel_Desc".Translate(),
-        icon = ChamberTextures.SetVacuumLevelIcon,
-        groupKey = TargetVacuumGizmoGroupKey,
-        action = openTargetVacuumDialogAction,
-      };
-
       TryGetSealedRoomStatus(targetPercent, out _, out _, out bool isPressurizing);
-      string speedLabelKey = isPressurizing
-        ? "VC_SetPressurizationSpeed_Label"
-        : "VC_SetPumpingSpeed_Label";
 
-      yield return new Command_Action
-      {
-        defaultLabel = speedLabelKey.Translate(speedLevel),
-        defaultDesc = "VC_SetPumpingSpeed_Desc".Translate(),
-        icon = ChamberTextures.SetPumpingSpeedIcon,
-        groupKey = PumpingSpeedGizmoGroupKey,
-        action = openPumpingSpeedDialogAction,
-      };
+      yield return new Command_ChamberSetting(
+        this,
+        ChamberSettingKind.TargetVacuum,
+        targetPercent,
+        isPressurizing: false,
+        TargetVacuumGizmoGroupKey);
+
+      yield return new Command_ChamberSetting(
+        this,
+        ChamberSettingKind.PumpingSpeed,
+        speedLevel,
+        isPressurizing,
+        PumpingSpeedGizmoGroupKey);
     }
 
     /// <inheritdoc />
@@ -359,20 +373,37 @@ namespace VacuumChamber
       return false;
     }
 
-    private static bool IsPowerOrStatusSignal(string signal)
+    /// <summary>
+    /// Opens the setting dialog for <paramref name="settingKind"/> targeting every chamber
+    /// in <paramref name="targets"/>.
+    /// </summary>
+    /// <param name="settingKind">Setting to edit.</param>
+    /// <param name="targets">All selected chambers in the grouped gizmo.</param>
+    public void OpenSettingDialog(
+      ChamberSettingKind settingKind,
+      IReadOnlyList<CompVacuumChamber> targets)
     {
-      return signal == CompPowerTrader.PowerTurnedOnSignal
-        || signal == CompPowerTrader.PowerTurnedOffSignal
-        || signal == CompFlickable.FlickedOnSignal
-        || signal == CompFlickable.FlickedOffSignal
-        || signal == CompBreakdownable.BreakdownSignal;
+      if (targets == null || targets.Count == 0)
+      {
+        return;
+      }
+
+      if (settingKind == ChamberSettingKind.TargetVacuum)
+      {
+        OpenTargetVacuumDialog(targets);
+        return;
+      }
+
+      OpenPumpingSpeedDialog(targets);
     }
 
-    private void OpenTargetVacuumDialog()
+    private void OpenTargetVacuumDialog(IReadOnlyList<CompVacuumChamber> targets)
     {
+      int? initialValue = ResolveUniformSetting(targets, static target => target.TargetVacuumPercent);
+
       Find.WindowStack.Add(new Dialog_ChamberValue(
         "VC_Dialog_TargetVacuumTitle".Translate(),
-        TargetVacuumPercent,
+        initialValue,
         VacuumPhysics.MinVacuumPercent,
         VacuumPhysics.MaxVacuumPercent,
         shiftStep: 10,
@@ -380,25 +411,47 @@ namespace VacuumChamber
         summaryFormatter: value => "VC_Dialog_TargetSummary".Translate(value),
         onConfirm: value =>
         {
-          Volatile.Write(
-            ref targetVacuumPercent,
-            VacuumPhysics.ClampTargetVacuumPercent(value));
-        }));
+          for (int i = 0; i < targets.Count; i++)
+          {
+            CompVacuumChamber target = targets[i];
+            if (target.parent != null && !target.parent.Destroyed)
+            {
+              target.SetTargetVacuumPercent(value);
+            }
+          }
+        },
+        mixedSummary: "VC_Dialog_MixedValues".Translate()));
     }
 
-    private void OpenPumpingSpeedDialog()
+    private void OpenPumpingSpeedDialog(IReadOnlyList<CompVacuumChamber> targets)
     {
-      TryGetSealedRoomStatus(TargetVacuumPercent, out _, out _, out bool isPressurizing);
+      int? initialLevel = ResolveUniformSetting(targets, static target => target.PumpingSpeedLevel);
 
-      string titleKey = isPressurizing
+      int effectiveMaxLevel = VacuumPhysics.MinPumpingSpeedLevel;
+      bool allPressurizing = true;
+      for (int i = 0; i < targets.Count; i++)
+      {
+        CompVacuumChamber target = targets[i];
+        if (target.Props.maxPumpingSpeedLevel > effectiveMaxLevel)
+        {
+          effectiveMaxLevel = target.Props.maxPumpingSpeedLevel;
+        }
+
+        if (allPressurizing && !target.IsCurrentlyPressurizing)
+        {
+          allPressurizing = false;
+        }
+      }
+
+      string titleKey = allPressurizing
         ? "VC_Dialog_PressurizationSpeedTitle"
         : "VC_Dialog_PumpingSpeedTitle";
 
       Find.WindowStack.Add(new Dialog_ChamberValue(
         titleKey.Translate(),
-        PumpingSpeedLevel,
+        initialLevel,
         VacuumPhysics.MinPumpingSpeedLevel,
-        Props.maxPumpingSpeedLevel,
+        effectiveMaxLevel,
         shiftStep: 5,
         unitSuffix: string.Empty,
         summaryFormatter: level =>
@@ -409,11 +462,46 @@ namespace VacuumChamber
         },
         onConfirm: level =>
         {
-          Volatile.Write(
-            ref pumpingSpeedLevel,
-            VacuumPhysics.ClampPumpingSpeedLevel(level, Props.maxPumpingSpeedLevel));
-          UpdatePowerConsumption();
-        }));
+          for (int i = 0; i < targets.Count; i++)
+          {
+            CompVacuumChamber target = targets[i];
+            if (target.parent != null && !target.parent.Destroyed)
+            {
+              target.SetPumpingSpeedLevel(level);
+            }
+          }
+        },
+        mixedSummary: "VC_Dialog_MixedValues".Translate()));
+    }
+
+    private static int? ResolveUniformSetting(
+      IReadOnlyList<CompVacuumChamber> targets,
+      Func<CompVacuumChamber, int> selector)
+    {
+      if (targets.Count == 0)
+      {
+        return null;
+      }
+
+      int first = selector(targets[0]);
+      for (int i = 1; i < targets.Count; i++)
+      {
+        if (selector(targets[i]) != first)
+        {
+          return null;
+        }
+      }
+
+      return first;
+    }
+
+    private static bool IsPowerOrStatusSignal(string signal)
+    {
+      return signal == CompPowerTrader.PowerTurnedOnSignal
+        || signal == CompPowerTrader.PowerTurnedOffSignal
+        || signal == CompFlickable.FlickedOnSignal
+        || signal == CompFlickable.FlickedOffSignal
+        || signal == CompBreakdownable.BreakdownSignal;
     }
   }
 }

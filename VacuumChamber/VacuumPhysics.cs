@@ -121,6 +121,42 @@ namespace VacuumChamber
     }
 
     /// <summary>
+    /// Attempts to parse an integer from <paramref name="text"/> using invariant culture and
+    /// clamps the result to [<paramref name="minValue"/>, <paramref name="maxValue"/>].
+    /// </summary>
+    /// <param name="text">Candidate numeric text.</param>
+    /// <param name="minValue">Inclusive lower bound.</param>
+    /// <param name="maxValue">Inclusive upper bound.</param>
+    /// <param name="parsedValue">Clamped integer when parsing succeeds; otherwise <c>0</c>.</param>
+    /// <returns><c>true</c> if <paramref name="text"/> is a valid integer; otherwise <c>false</c>.</returns>
+    public static bool TryParseClampedInt(
+      string? text,
+      int minValue,
+      int maxValue,
+      out int parsedValue)
+    {
+      if (string.IsNullOrWhiteSpace(text))
+      {
+        parsedValue = 0;
+        return false;
+      }
+
+      if (int.TryParse(
+        text,
+        NumberStyles.Integer,
+        CultureInfo.InvariantCulture,
+        out int parsed))
+      {
+        int effectiveMax = Math.Max(minValue, maxValue);
+        parsedValue = Math.Clamp(parsed, minValue, effectiveMax);
+        return true;
+      }
+
+      parsedValue = 0;
+      return false;
+    }
+
+    /// <summary>
     /// Parses an integer from <paramref name="text"/> using invariant culture, falling back to
     /// <paramref name="fallbackValue"/> on parse failure, and clamps the result to
     /// [<paramref name="minValue"/>, <paramref name="maxValue"/>].
@@ -137,14 +173,67 @@ namespace VacuumChamber
       int maxValue)
     {
       int effectiveMax = Math.Max(minValue, maxValue);
-      int candidate = int.TryParse(
-        text,
-        NumberStyles.Integer,
-        CultureInfo.InvariantCulture,
-        out int parsed)
+      return TryParseClampedInt(text, minValue, effectiveMax, out int parsed)
         ? parsed
-        : fallbackValue;
-      return Math.Clamp(candidate, minValue, effectiveMax);
+        : Math.Clamp(fallbackValue, minValue, effectiveMax);
+    }
+
+    /// <summary>
+    /// Applies a step <paramref name="delta"/> to the value parsed from <paramref name="text"/>
+    /// (or <paramref name="fallbackValue"/> when blank/unparseable) and clamps to
+    /// [<paramref name="minValue"/>, <paramref name="maxValue"/>].
+    /// </summary>
+    /// <param name="text">Candidate numeric text.</param>
+    /// <param name="fallbackValue">Fallback base value when <paramref name="text"/> is blank or invalid.</param>
+    /// <param name="delta">Signed step adjustment.</param>
+    /// <param name="minValue">Inclusive lower bound.</param>
+    /// <param name="maxValue">Inclusive upper bound.</param>
+    /// <returns>Adjusted integer clamped to the valid range.</returns>
+    public static int StepValue(
+      string? text,
+      int fallbackValue,
+      int delta,
+      int minValue,
+      int maxValue)
+    {
+      int effectiveMax = Math.Max(minValue, maxValue);
+      int baseValue = ParseClampedInt(text, fallbackValue, minValue, effectiveMax);
+      long stepped = (long)baseValue + delta;
+      return (int)Math.Clamp(stepped, minValue, effectiveMax);
+    }
+
+    /// <summary>
+    /// Determines whether <paramref name="values"/> is non-empty and every element has the same integer value.
+    /// Executes in O(N) time and O(1) space.
+    /// </summary>
+    /// <param name="values">Sequence of integer values from selected chambers.</param>
+    /// <param name="uniformValue">The shared value if all elements match; otherwise <c>0</c>.</param>
+    /// <returns><c>true</c> if at least one value is present and all values are identical; otherwise <c>false</c>.</returns>
+    public static bool TryGetUniformValue(IEnumerable<int>? values, out int uniformValue)
+    {
+      uniformValue = 0;
+      if (values == null)
+      {
+        return false;
+      }
+
+      using IEnumerator<int> enumerator = values.GetEnumerator();
+      if (!enumerator.MoveNext())
+      {
+        return false;
+      }
+
+      int first = enumerator.Current;
+      while (enumerator.MoveNext())
+      {
+        if (enumerator.Current != first)
+        {
+          return false;
+        }
+      }
+
+      uniformValue = first;
+      return true;
     }
 
     /// <summary>

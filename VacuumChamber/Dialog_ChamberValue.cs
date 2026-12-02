@@ -7,7 +7,9 @@ namespace VacuumChamber
 {
   /// <summary>
   /// Game-pausing modal dialog featuring <c>[-]</c>, numeric text input, and <c>[+]</c> controls
-  /// for adjusting either the target vacuum percentage or the pumping speed level.
+  /// for adjusting either the target vacuum percentage or the pumping speed level across one or more
+  /// selected chambers. Opens with an empty numeric field and a differing-values notice when selected
+  /// objects do not share an identical value.
   /// </summary>
   public class Dialog_ChamberValue : Window
   {
@@ -15,7 +17,7 @@ namespace VacuumChamber
     private const float WindowHeight = 196f;
     private const float TitleHeight = 32f;
     private const float SummaryOffsetY = 34f;
-    private const float SummaryHeight = 24f;
+    private const float SummaryHeight = 28f;
     private const float InputRowOffsetY = 68f;
     private const float RowHeight = 34f;
     private const float StepButtonWidth = 44f;
@@ -24,17 +26,14 @@ namespace VacuumChamber
     private const float UnitLabelPadding = 4f;
     private const float FooterButtonWidth = 110f;
 
-    private readonly object syncLock = new object();
     private readonly string title;
-    private readonly int minValue;
-    private readonly int maxValue;
     private readonly int shiftStep;
     private readonly string unitSuffix;
+    private readonly string mixedSummary;
     private readonly Func<int, string>? summaryFormatter;
     private readonly Action<int> onConfirm;
+    private readonly DialogValueState state;
 
-    private int currentValue;
-    private string editBuffer;
     private int committed;
 
     /// <inheritdoc />
@@ -44,33 +43,41 @@ namespace VacuumChamber
     /// Initializes a new <see cref="Dialog_ChamberValue"/> modal window that pauses the simulation while open.
     /// </summary>
     /// <param name="title">Localized dialog header title.</param>
-    /// <param name="initialValue">Starting integer value.</param>
+    /// <param name="initialValue">
+    /// Starting integer value when uniform across selected objects, or <c>null</c> to open with a blank field
+    /// when selected objects have differing values.
+    /// </param>
     /// <param name="minValue">Inclusive minimum bound.</param>
     /// <param name="maxValue">Inclusive maximum bound.</param>
     /// <param name="shiftStep">Step increment/decrement when Shift is held.</param>
     /// <param name="unitSuffix">Optional unit suffix shown after the numeric field.</param>
     /// <param name="summaryFormatter">Optional formatter for the live preview subtitle.</param>
     /// <param name="onConfirm">Callback invoked with the clamped integer on confirmation.</param>
+    /// <param name="mixedSummary">
+    /// Optional localized message shown in the summary area when <paramref name="initialValue"/> is <c>null</c>
+    /// and no value has been entered yet.
+    /// </param>
     public Dialog_ChamberValue(
       string title,
-      int initialValue,
+      int? initialValue,
       int minValue,
       int maxValue,
       int shiftStep,
       string unitSuffix,
       Func<int, string>? summaryFormatter,
-      Action<int> onConfirm)
+      Action<int> onConfirm,
+      string? mixedSummary = null)
     {
       this.title = title ?? string.Empty;
-      this.minValue = minValue;
-      this.maxValue = Math.Max(minValue, maxValue);
       this.shiftStep = Math.Max(1, shiftStep);
       this.unitSuffix = unitSuffix ?? string.Empty;
       this.summaryFormatter = summaryFormatter;
       this.onConfirm = onConfirm ?? throw new ArgumentNullException(nameof(onConfirm));
+      this.mixedSummary = string.IsNullOrEmpty(mixedSummary)
+        ? "VC_Dialog_MixedValues".Translate().ToString()
+        : mixedSummary;
 
-      currentValue = Math.Clamp(initialValue, this.minValue, this.maxValue);
-      editBuffer = currentValue.ToString();
+      state = new DialogValueState(initialValue, minValue, maxValue);
 
       forcePause = true;
       absorbInputAroundWindow = true;
@@ -104,6 +111,13 @@ namespace VacuumChamber
     /// <inheritdoc />
     public override void OnAcceptKeyPressed()
     {
+      if (!state.TryGetEffectiveValue(out _))
+      {
+        SoundDefOf.ClickReject.PlayOneShotOnCamera();
+        Event.current?.Use();
+        return;
+      }
+
       CommitAndClose();
       Event.current?.Use();
     }
@@ -115,14 +129,26 @@ namespace VacuumChamber
       Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, TitleHeight), title);
 
       Text.Font = GameFont.Small;
-      if (summaryFormatter != null)
+      GUI.color = ColoredText.SubtleGrayColor;
+      Rect summaryRect = new Rect(inRect.x, inRect.y + SummaryOffsetY, inRect.width, SummaryHeight);
+
+      if (state.TryGetEffectiveValue(out int effectiveValue))
       {
-        GUI.color = ColoredText.SubtleGrayColor;
-        Widgets.Label(
-          new Rect(inRect.x, inRect.y + SummaryOffsetY, inRect.width, SummaryHeight),
-          summaryFormatter(GetEffectiveValue()));
-        GUI.color = Color.white;
+        if (summaryFormatter != null)
+        {
+          Widgets.Label(summaryRect, summaryFormatter(effectiveValue));
+        }
       }
+      else if (state.HasMixedInitialValues)
+      {
+        Widgets.Label(summaryRect, mixedSummary);
+      }
+      else if (summaryFormatter != null)
+      {
+        Widgets.Label(summaryRect, summaryFormatter(state.FallbackValue));
+      }
+
+      GUI.color = Color.white;
     }
 
     private void DrawInputRow(Rect inRect)
@@ -145,7 +171,7 @@ namespace VacuumChamber
       if (Widgets.ButtonText(minusRect, "-"))
       {
         SoundDefOf.Click.PlayOneShotOnCamera();
-        AdjustValue(-step);
+        state.Step(-step);
       }
 
       DrawNumericInput(inputRect);
@@ -160,7 +186,7 @@ namespace VacuumChamber
       if (Widgets.ButtonText(plusRect, "+"))
       {
         SoundDefOf.Click.PlayOneShotOnCamera();
-        AdjustValue(step);
+        state.Step(step);
       }
     }
 
@@ -176,7 +202,15 @@ namespace VacuumChamber
         return;
       }
 
-      if (Widgets.ButtonText(confirmRect, "VC_Dialog_Confirm".Translate()))
+      bool canConfirm = state.CanConfirm;
+      GUI.color = canConfirm ? Color.white : ColoredText.SubtleGrayColor;
+      bool clickedConfirm = Widgets.ButtonText(
+        confirmRect,
+        "VC_Dialog_Confirm".Translate(),
+        active: canConfirm);
+      GUI.color = Color.white;
+
+      if (clickedConfirm && canConfirm)
       {
         CommitAndClose();
       }
@@ -184,59 +218,30 @@ namespace VacuumChamber
 
     private void DrawNumericInput(Rect inputRect)
     {
-      int valueCopy;
-      string bufferCopy;
-      lock (syncLock)
-      {
-        valueCopy = currentValue;
-        bufferCopy = editBuffer;
-      }
+      state.GetSnapshot(out int valueCopy, out string bufferCopy);
 
       int originalValue = valueCopy;
       string originalBuffer = bufferCopy;
-      Widgets.TextFieldNumeric(inputRect, ref valueCopy, ref bufferCopy, minValue, maxValue);
+      Widgets.TextFieldNumeric(inputRect, ref valueCopy, ref bufferCopy, state.MinValue, state.MaxValue);
 
       if (valueCopy != originalValue || !string.Equals(bufferCopy, originalBuffer, StringComparison.Ordinal))
       {
-        lock (syncLock)
-        {
-          // Only commit if no concurrent adjustment modified the state while TextFieldNumeric ran.
-          if (currentValue == originalValue
-            && string.Equals(editBuffer, originalBuffer, StringComparison.Ordinal))
-          {
-            currentValue = valueCopy;
-            editBuffer = bufferCopy;
-          }
-        }
-      }
-    }
-
-    private int GetEffectiveValue()
-    {
-      lock (syncLock)
-      {
-        return VacuumPhysics.ParseClampedInt(editBuffer, currentValue, minValue, maxValue);
-      }
-    }
-
-    private void AdjustValue(int delta)
-    {
-      lock (syncLock)
-      {
-        int effective = VacuumPhysics.ParseClampedInt(editBuffer, currentValue, minValue, maxValue);
-        currentValue = Math.Clamp(effective + delta, minValue, maxValue);
-        editBuffer = currentValue.ToString();
+        state.TryApplyInput(originalValue, originalBuffer, valueCopy, bufferCopy);
       }
     }
 
     private void CommitAndClose()
     {
+      if (!state.TryGetEffectiveValue(out int finalValue))
+      {
+        return;
+      }
+
       if (Interlocked.Exchange(ref committed, 1) != 0)
       {
         return;
       }
 
-      int finalValue = GetEffectiveValue();
       onConfirm(finalValue);
       Close();
     }
