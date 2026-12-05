@@ -18,9 +18,4 @@
   "reviewersFromCodeOwners": true,
   "groupName": "General Updates",
   "automerge": true,
-  "major": {
-    "automerge": false,
-    "groupName": "Major Updates",
-    "extends": ["schedule:weekends"]
-  }
 }

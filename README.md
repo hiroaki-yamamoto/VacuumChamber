@@ -1,5 +1,7 @@
 # Vacuum Chamber
 
+[![Test](https://github.com/hiroaki-yamamoto/VacuumChamber/actions/workflows/test.yml/badge.svg)](https://github.com/hiroaki-yamamoto/VacuumChamber/actions/workflows/test.yml)
+
 A **RimWorld (1.7)** mod for the **Odyssey** DLC that adds Spacer-tier, rotatable **Vacuum Chamber** buildings (freestanding, wall-mounted, and flush floor-embedded variants) capable of depressurizing and pressurizing enclosed indoor rooms to maintain a controlled partial or full vacuum on both orbital/space and planetary maps.
 
 ## Requirements & Compatibility
