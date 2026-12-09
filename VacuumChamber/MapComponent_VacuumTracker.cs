@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using RimWorld;
 using Verse;
 
 namespace VacuumChamber
@@ -24,8 +25,13 @@ namespace VacuumChamber
     // Guards save/load staging buffers only (never held during RimWorld room/component mutations).
     private readonly object scribeSync = new object();
 
+    // Guards lazy subscription/detachment of map.events listeners for planetary maps.
+    private readonly object eventSync = new object();
+
     private int activeRoomCount;
+    private int mapRemoved;
     private VacuumComponent? cachedVacuumComponent;
+    private MapEventSubscription? eventSubscription;
 
     // Save/load staging buffers for planetary room vacuum levels.
     private List<IntVec3> savedRoomCells = new List<IntVec3>();
@@ -288,6 +294,9 @@ namespace VacuumChamber
     {
       base.MapRemoved();
 
+      Volatile.Write(ref mapRemoved, 1);
+      DetachVacuumEvents();
+
       // Remove entries via TryRemove to preserve exact 1-to-1 accounting on activeRoomCount.
       foreach (KeyValuePair<Room, byte> entry in trackedRooms)
       {
@@ -318,6 +327,21 @@ namespace VacuumChamber
 
     private void DirtyVacuumComponent()
     {
+      if (Volatile.Read(ref mapRemoved) != 0)
+      {
+        return;
+      }
+
+      if (Volatile.Read(ref activeRoomCount) > 0)
+      {
+        EnsureVacuumEventsSubscribed();
+      }
+
+      MarkVacuumComponentDirty();
+    }
+
+    private void MarkVacuumComponentDirty()
+    {
       VacuumComponent? vacuumComp = Volatile.Read(ref cachedVacuumComponent);
       if (vacuumComp == null && map != null)
       {
@@ -329,6 +353,110 @@ namespace VacuumChamber
       }
 
       vacuumComp?.Dirty();
+    }
+
+    private void EnsureVacuumEventsSubscribed()
+    {
+      // Lock-free fast path: already subscribed or map is tearing down.
+      if (Volatile.Read(ref eventSubscription) != null
+        || Volatile.Read(ref mapRemoved) != 0
+        || map?.events == null)
+      {
+        return;
+      }
+
+      lock (eventSync)
+      {
+        if (eventSubscription != null
+          || Volatile.Read(ref mapRemoved) != 0
+          || map?.events == null)
+        {
+          return;
+        }
+
+        MapEventSubscription subscription = new MapEventSubscription(this);
+        subscription.Attach(map.events);
+        Volatile.Write(ref eventSubscription, subscription);
+      }
+    }
+
+    private void DetachVacuumEvents()
+    {
+      if (Volatile.Read(ref eventSubscription) == null)
+      {
+        return;
+      }
+
+      MapEventSubscription? subscription;
+      lock (eventSync)
+      {
+        subscription = eventSubscription;
+        if (subscription == null)
+        {
+          return;
+        }
+
+        Volatile.Write(ref eventSubscription, null);
+      }
+
+      if (map?.events != null)
+      {
+        subscription.Detach(map.events);
+      }
+    }
+
+    private void OnVacuumTopologyChanged()
+    {
+      if (Volatile.Read(ref activeRoomCount) > 0 && Volatile.Read(ref mapRemoved) == 0)
+      {
+        MarkVacuumComponentDirty();
+      }
+    }
+
+    private void OnDoorVacuumChanged(Building_Door _)
+    {
+      OnVacuumTopologyChanged();
+    }
+
+    private void OnCellVacuumChanged(IntVec3 _)
+    {
+      OnVacuumTopologyChanged();
+    }
+
+    /// <summary>
+    /// Cached delegate bundle matching vanilla <see cref="VacuumComponent"/>'s <see cref="MapEvents"/>
+    /// subscriptions so planetary maps only attach listeners when vacuum becomes active.
+    /// </summary>
+    private sealed class MapEventSubscription
+    {
+      private readonly Action onRegionsRoomsChanged;
+      private readonly Action<Building_Door> onDoorChanged;
+      private readonly Action<IntVec3> onCellChanged;
+
+      public MapEventSubscription(MapComponent_VacuumTracker owner)
+      {
+        onRegionsRoomsChanged = owner.OnVacuumTopologyChanged;
+        onDoorChanged = owner.OnDoorVacuumChanged;
+        onCellChanged = owner.OnCellVacuumChanged;
+      }
+
+      public void Attach(MapEvents events)
+      {
+        events.RegionsRoomsChanged += onRegionsRoomsChanged;
+        events.DoorOpened += onDoorChanged;
+        events.DoorClosed += onDoorChanged;
+        events.TerrainChanged += onCellChanged;
+        events.RoofChanged += onCellChanged;
+      }
+
+      public void Detach(MapEvents events)
+      {
+        events.RegionsRoomsChanged -= onRegionsRoomsChanged;
+        events.DoorOpened -= onDoorChanged;
+        events.DoorClosed -= onDoorChanged;
+        events.TerrainChanged -= onCellChanged;
+        events.RoofChanged -= onCellChanged;
+      }
     }
   }
 }
